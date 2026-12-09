@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, writeFile, realpath, symlink, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import katex from 'katex';
@@ -62,4 +62,12 @@ test('project preamble and shared numbers supply macros, graphicspath and image-
   assert.equal(asset.file, 'figures/plot.svg');
   assert.ok(Buffer.from(asset.data).toString('utf8').includes('<svg'));
   await assert.rejects(service.figure({ root: 'old-project', language: 'ja', path: 'plot' }), /切り替わり/);
+  // A selected junction/Windows short path must not leak absolute paths into figure IDs.
+  const alias = `${root}-alias`;
+  await symlink(root, alias, 'junction');
+  try {
+    const reopened = await service.open(alias);
+    assert.equal(reopened.root, await realpath(root));
+    assert.equal((await service.figure({ root: reopened.root, language: 'ja', path: 'plot' })).file, 'figures/plot.svg');
+  } finally { await unlink(alias); }
 });

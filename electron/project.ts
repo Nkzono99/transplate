@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile, rename, rm, mkdir, stat } from 'node:fs/promises';
+import { readFile, writeFile, rename, rm, mkdir, stat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { gunzip } from 'node:zlib';
@@ -29,7 +29,9 @@ export class ProjectService {
 
   async open(root: string) {
     const previous = this.root;
-    this.root = path.resolve(root);
+    // Windows TEMP and selected folders can use short names or directory junctions.
+    // Keep identities and relative figure/source paths based on the same canonical root.
+    this.root = await realpath(path.resolve(root));
     try { return await this.refresh(); } catch (error) { this.root = previous; throw error; }
   }
 

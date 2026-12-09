@@ -26,7 +26,7 @@ export class UpdateController {
     transport.autoInstallOnAppQuit = false;
     transport.autoRunAppAfterInstall = false;
     transport.on('update-available', (info: { version: string }) => this.change({ phase: 'available', availableVersion: info.version, percent: undefined, message: undefined }));
-    transport.on('update-not-available', () => this.change({ phase: 'idle', checkedAt: Date.now(), message: undefined }));
+    transport.on('update-not-available', () => this.change({ phase: 'idle', checkedAt: Date.now(), availableVersion: undefined, percent: undefined, message: undefined }));
     transport.on('download-progress', (info: { percent: number }) => this.change({ phase: 'downloading', percent: Math.max(0, Math.min(100, info.percent)) }));
     transport.on('update-downloaded', (info: { version: string }) => this.change({ phase: 'downloaded', availableVersion: info.version, percent: 100, message: undefined }));
     transport.on('error', error => this.fail(error));

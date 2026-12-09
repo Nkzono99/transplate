@@ -67,7 +67,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   });
   const checkTimer = setInterval(() => { if (updates.snapshot().background) void updates.check(); }, 6 * 60 * 60 * 1000);
   checkTimer.unref();
-  if (background && supported) { const timer = setTimeout(() => void updates.check(), 20_000); timer.unref(); }
+  if (background && supported) { const timer = setTimeout(() => { if (updates.snapshot().background) void updates.check(); }, 20_000); timer.unref(); }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'ファイル', submenu: [{ role: 'quit' }] },
     { label: '編集', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
