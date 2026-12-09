@@ -106,7 +106,7 @@ try {
     await window.locator('.document-scroll').evaluate((area, ratio) => { area.scrollTop = (area.scrollHeight - area.clientHeight) * ratio; }, position); await sleep(300);
   }
   await sample('reader-after-scroll');
-  const project = await window.evaluate(() => window.transplate.initial());
+  const project = await window.evaluate(() => window.transplate.refresh());
   const language = project.documents.en.pdf ? 'en' : 'ja';
   await window.getByRole('button', { name: language === 'en' ? 'EN English' : 'JA 日本語', exact: true }).click();
   await window.getByRole('button', { name: 'PDF', exact: true }).click();
