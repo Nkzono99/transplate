@@ -57,3 +57,16 @@
 .sentence[data-layout="measuring"] .sentence-indent,.sentence[data-layout="preserved"] .sentence-indent{display:block;float:left;pointer-events:none}
 .sentence[data-layout="expanded"]>.sentence-original{display:none}.sentence[data-layout="expanded"]>.sentence-translation{position:static!important;display:inline!important;width:auto!important}.sentence[data-layout="expanded"] .sentence-indent{display:none}
 .embedded-figure{display:block;max-width:100%;margin:18px auto;text-align:center;line-height:1.4;user-select:none}.embedded-figure img{display:block;width:100%;height:auto;object-fit:contain}.pdf-figure{display:block;width:100%}.pdf-figure canvas{display:block;width:100%;height:auto;background:white}.figure-loading,.figure-error{display:block;min-height:60px;padding:20px;border:1px solid var(--line);border-radius:5px;font-family:"Segoe UI",sans-serif;font-size:11px;color:var(--muted)}.figure-error{color:var(--theme-error)}.paragraph sup,.paragraph sub{font-size:.75em;line-height:0}
+.update-version { display: flex; align-items: center; gap: 8px; }
+.update-version span { margin-left: auto; color: var(--theme-muted); font-size: 11px; }
+.update-preference { display: flex !important; align-items: flex-start; gap: 24px; margin: 24px 0 10px !important; padding: 18px; background: var(--theme-panel); border: 1px solid var(--theme-border); border-radius: 6px; }
+.update-preference strong { display: block; font-size: 14px; }
+.update-preference small { display: block; margin-top: 8px; color: var(--theme-secondary); font-size: 12px; line-height: 1.8; }
+.update-preference input { width: 18px !important; height: 18px; flex-shrink: 0; margin-top: 3px; accent-color: var(--theme-accent); }
+.update-status { display: flex; flex-direction: column; gap: 8px; margin: 24px 0 18px; padding-top: 20px; border-top: 1px solid var(--theme-border); font-size: 13px; }
+.update-status small { color: var(--theme-muted); }
+.update-status p { margin: 0; line-height: 1.8; }
+.update-status progress { width: 100%; height: 6px; accent-color: var(--theme-accent); }
+.update-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }
+.update-error { color: var(--theme-error); overflow-wrap: anywhere; }
+.update-settings-button { margin-bottom: 10px; }

@@ -1,0 +1,73 @@
+name: Windows installer and update
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm audit --omit=dev
+      - run: npm test
+      - run: npm run package
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      - run: node scripts/smoke.mjs --packaged release/win-unpacked/Transplate.exe
+      - name: Build older baseline for a real installed upgrade
+        run: node scripts/package.mjs
+        env:
+          TRANSPLATE_PACKAGE_VERSION: '0.0.0'
+          TRANSPLATE_PACKAGE_OUTPUT: artifacts/update-baseline
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      - name: Install, download, apply and restore drafts
+        run: node scripts/test-installed-update.mjs
+      - name: Save installer and diagnostic captures
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: transplate-windows
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
+            artifacts/*.png
+            artifacts/update-requests.json
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: transplate-windows
+          path: artifacts/release
+      - name: Publish tested installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $expected = 'v' + (Get-Content package.json | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -ne $expected) { throw 'Tag and package version differ' }
+          $assets = Get-ChildItem artifacts/release/release -File | Where-Object { $_.Extension -in '.exe', '.blockmap', '.yml' } | ForEach-Object FullName
+          if ($assets.Count -ne 3) { throw 'Installer, blockmap and latest.yml are required' }
+          gh release create $env:GITHUB_REF_NAME @assets --verify-tag --title "Transplate $env:GITHUB_REF_NAME" --notes-file docs/release-notes.md
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

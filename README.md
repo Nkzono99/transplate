@@ -8,7 +8,22 @@ paperops で書いた日本語・英語の LaTeX 原稿を読むためのデス�
 
 ## 起動
 
-ソースコードのみを管理しています。`npm run package` を Windows で実行すると `release/Transplate-win32-x64/Transplate.exe` が生成されます。配布するときは、そのフォルダー全体を渡してください。
+[最新リリース](https://github.com/Nkzono99/transplate/releases/latest) の **Transplate-Setup-…-x64.exe** をダウンロードして実行してください。Windows x64 用です。ユーザー単位で `%LOCALAPPDATA%\Programs\Transplate` にインストールし、通常のインストール・更新に管理者権限は不要です。スタートメニューから起動できます。
+
+初回配布は Authenticode 未署名のため、Windows SmartScreen の確認が表示される場合があります。
+
+## 更新
+
+左サイドバーの **設定と更新** で **バックグラウンドで自動更新** を ON にできます（初期値 OFF）。原稿を開いていない画面からも設定できます。
+
+- **ON:** 起動の20秒後と6時間ごとに GitHub Releases を確認し、更新をバックグラウンドでダウンロードします。通常の終了時に適用し、次回から新版で起動します。作業中に自動再起動はしません。
+- **OFF:** **更新を確認 → ダウンロード → 再起動して更新** で適用します。ダウンロード後に OFF にした場合も終了時には適用しません。
+
+更新ファイルの SHA-512 を検証してから適用します。設定と入力途中のコメントはこのPCのユーザーデータに保持し、更新後も復元します。下書きは TeX へ保存するまではローカルデータで、Git には含まれません。GitHub の認証トークンはアプリに同梱しません。
+
+自動更新はインストーラー版で利用できます。開発版・フォルダー版ではネットワーク確認やインストーラーの起動を行いません。PC の管理ポリシーによりインストールが制限される場合は、そのポリシーに従います。
+
+## ソースから起動
 
 ソースから起動する場合は Node.js 22.13 以降を用意します。
 
@@ -19,7 +34,7 @@ npm ci
 npm run dev
 ```
 
-本番ビルドを起動する場合は `npm run build`、`npm start` の順で実行します。`npm run package` は実行している OS 向けのアプリフォルダーを `release/` に作ります。Windows x64 で動作確認しています。
+本番ビルドを起動する場合は `npm run build`、`npm start` の順で実行します。Windows で `npm run package` を実行すると、`release/` に NSIS インストーラー、差分更新用の blockmap、`latest.yml` を作ります。`npm run package:dir` は検証用の `release/win-unpacked/Transplate.exe` を作ります。配布物を Git にコミットする必要はありません。
 
 PDF の閲覧には TeX のインストールは不要です。**PDF を新しく作るには、原稿に必要な TeX 環境が必要**です。`paper.toml` の `[build] engine`、`bib`、`tex_bin` を読み、XeLaTeX / LuaLaTeX / pdfLaTeX / upLaTeX / pLaTeX と BibTeX / Biber に対応します。日本語フォントなども原稿側の設定に従います。TeX が見つからない場合は本文プレビューから添削できます。
 
@@ -33,7 +48,7 @@ Git の操作には Git と、普段そのリポジトリへアクセスして�
 4. 添削するには、**通常のドラッグでテキストを選択し、現れる「コメント」をクリック**します。段落の左の **＋** からも直接入力でき、反転は不要です。右側に入力して **コメントを追加**、または **Ctrl＋Enter** で保存します。日本語の選択なら日本語 TeX、英語の選択なら英語 TeX に保存します。
 5. **Commit & Push** でファイルを選び、差分を確認して **Commit**、**Push** の順に実行します。変更がなければ Push だけ実行できます。**Pull** は未コミットの変更がない場合の fast-forward に対応します。
 
-ヘッダーのプロジェクト名から、最近開いた論文を切り替えられます。「別のプロジェクトを開く」で一覧へ追加します。最近の一覧とクリック反転の設定は次回起動にも引き継ぎます。アプリ起動中は、プロジェクトごとの表示言語・表示形式・ズーム・読んでいた位置・入力途中のコメントを保持します。
+ヘッダーのプロジェクト名から、最近開いた論文を切り替えられます。「別のプロジェクトを開く」で一覧へ追加します。最近の一覧、クリック反転の設定、プロジェクトごとの表示言語・表示形式・ズーム・読んでいた位置・入力途中のコメントを次回起動にも引き継ぎます。元の段落が外部で変更されていた場合は、古い選択を自動で復元しません。
 
 本文プレビューは `numbers.tex` や preamble の `\newcommand` などを読み込み、`\textmu`、上付き・下付き、複数行の数式も表示します。`\includegraphics` の図は `\graphicspath` を解決して埋め込みます。PDF、PNG、JPEG、SVG、WebP、GIF に対応し、PDF の `page=N` 指定も使えます。
 
@@ -87,7 +102,7 @@ npm run build
 npm test
 npm run test:desktop
 # パッケージ版でも同じ操作を確認
-node scripts/smoke.mjs --packaged release/Transplate-win32-x64/Transplate.exe
+node scripts/smoke.mjs --packaged release/win-unpacked/Transplate.exe
 ```
 
 - 原稿保存のテスト: 保存先言語、BOM / CRLF、コメント削除、外部編集の検知、日英対応、既存コメント、曖昧な選択。
@@ -96,7 +111,15 @@ node scripts/smoke.mjs --packaged release/Transplate-win32-x64/Transplate.exe
 
 操作試験は一時プロジェクトを使い、画面画像を `artifacts/` に保存します。試験用 PDF は PDF ライブラリで生成しています。実際の TeX コンパイルはこの自動試験の対象外です。
 
-24 件の自動テストと、Windows のパッケージ版での GUI 操作試験が通過しています。
+31 件の自動テストに加え、Windows のパッケージ版で GUI 操作を検証します。更新制御は、二重実行、通信失敗、設定の切替、終了時の適用条件も検証します。
+
+## リリース管理
+
+`package.json` のバージョンを更新してコミットし、一致する `v0.2.0` などのタグを push すると、[Windows installer and update](.github/workflows/windows-release.yml) が動きます。手動実行では配布せず、検証用の成果物を保存します。
+
+Windows CI でテスト・ビルド・GUI 操作に続き、旧版 `0.0.0` を一時環境へ実際にインストールし、ローカル配信から新版をダウンロード、終了時に更新、下書き・設定の復元まで確認します。成功したタグのみ、インストーラー・blockmap・`latest.yml` の3点を GitHub Releases に公開します。更新メタデータと実行ファイルは同じリリースから配布します。
+
+コード署名を導入する場合は GitHub Actions secrets の `CSC_LINK`（証明書）と `CSC_KEY_PASSWORD` を設定します。署名設定があるビルドは更新元の発行者検証も有効にします。証明書や鍵はリポジトリに入れないでください。公開済みバージョンのファイルを差し替えず、修正には新しいバージョンとタグを使います。
 
 関連: [paperops](https://github.com/Nkzono99/paperops)
 

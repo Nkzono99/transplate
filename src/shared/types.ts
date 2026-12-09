@@ -87,7 +87,23 @@ export interface CommentRequest {
   quote: string;
 }
 export interface OperationResult { project: Project; output: string }
+export interface UpdateState {
+  version: string;
+  background: boolean;
+  phase: 'unsupported' | 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'error';
+  availableVersion?: string;
+  percent?: number;
+  checkedAt?: number;
+  message?: string;
+}
 export interface DesktopAPI {
+  updates(): Promise<UpdateState>;
+  updateBackground(enabled: boolean): Promise<UpdateState>;
+  checkUpdate(): Promise<void>;
+  downloadUpdate(): Promise<void>;
+  installUpdate(): Promise<void>;
+  onUpdate(listener: (state: UpdateState) => void): () => void;
+  onUpdateSettings(listener: () => void): () => void;
   initial(): Promise<Project | null>;
   recent(): Promise<RecentProject[]>;
   activate(root: string): Promise<Project>;

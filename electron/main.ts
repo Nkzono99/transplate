@@ -1,15 +1,18 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { readFile, writeFile, stat } from 'node:fs/promises';
+import { readFile, writeFile, stat, rename } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { ProjectService } from './project';
 import { git } from './git';
+import updaterPackage from 'electron-updater';
+import { UpdateController } from './update-controller';
 import type { RecentProject } from '../src/shared/types';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const service = new ProjectService();
 let window: BrowserWindow;
+let updates: UpdateController;
 const dev = process.env.TRANSPLATE_DEV_URL;
 if (dev && dev !== 'http://127.0.0.1:5173') throw new Error('Invalid development origin');
 // Keep existing review history and browser preferences when upgrading the early name.
@@ -41,16 +44,45 @@ function handle(channel: string, action: (...args: any[]) => unknown, mutation =
   });
 }
 
-app.whenReady().then(async () => {
+const primaryInstance = !app.isPackaged || process.env.TRANSPLATE_SMOKE === '1' || app.requestSingleInstanceLock();
+if (!primaryInstance) app.quit();
+app.on('second-instance', () => { if (window) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
+if (primaryInstance) app.whenReady().then(async () => {
+  const { autoUpdater } = updaterPackage;
+  const preferences = path.join(app.getPath('userData'), 'updates.json');
+  const background = await readFile(preferences, 'utf8').then(text => JSON.parse(text).background === true, () => false).catch(() => false);
+  // A test feed is accepted only in the isolated smoke process, and only on loopback.
+  const testFeed = process.env.TRANSPLATE_SMOKE === '1' ? process.env.TRANSPLATE_TEST_UPDATE_FEED : undefined;
+  if (testFeed) {
+    const url = new URL(testFeed);
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') throw new Error('Test update feed must use loopback');
+    autoUpdater.setFeedURL({ provider: 'generic', url: url.href });
+  }
+  const supported = process.platform === 'win32' && app.isPackaged && existsSync(path.join(process.resourcesPath, 'transplate-installed')) && (!process.env.TRANSPLATE_SMOKE || !!testFeed);
+  updates = new UpdateController(autoUpdater, {
+    version: app.getVersion(), supported, background,
+    reason: '自動更新は Windows インストーラー版で利用できます。開発版・フォルダー版の更新は配布ページから行ってください。',
+    save: async enabled => { await writeFile(`${preferences}.tmp`, JSON.stringify({ background: enabled })); await rename(`${preferences}.tmp`, preferences); },
+    changed: state => { if (window && !window.isDestroyed()) window.webContents.send('update:changed', state); },
+  });
+  const checkTimer = setInterval(() => { if (updates.snapshot().background) void updates.check(); }, 6 * 60 * 60 * 1000);
+  checkTimer.unref();
+  if (background && supported) { const timer = setTimeout(() => void updates.check(), 20_000); timer.unref(); }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'ファイル', submenu: [{ role: 'quit' }] },
     { label: '編集', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
     { label: '表示', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { role: 'resetZoom' }] },
+    { label: 'ヘルプ', submenu: [{ label: '更新を確認', click: () => { window.webContents.send('update:open'); void updates.check(); } }] },
   ]));
   window = new BrowserWindow({ width: 1480, height: 960, minWidth: 1020, minHeight: 680, backgroundColor: '#FBFBFB', title: 'Transplate', show: !process.env.TRANSPLATE_SMOKE, webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: process.env.TRANSPLATE_SMOKE !== '1' } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  handle('update:state', () => updates.snapshot());
+  handle('update:background', enabled => updates.setBackground(enabled));
+  handle('update:check', () => updates.check());
+  handle('update:download', () => updates.download());
+  handle('update:install', () => { updates.install(); }, true);
   handle('project:initial', async () => {
     const explicit = process.env.TRANSPLATE_PROJECT;
     if (explicit) return open(explicit);
@@ -90,3 +122,4 @@ app.whenReady().then(async () => {
   if (dev) await window.loadURL(dev); else await window.loadFile(path.join(here, '../dist/index.html'));
 });
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => updates?.applyOnQuit());

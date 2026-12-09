@@ -223,6 +223,17 @@ try {
   assert.ok(Math.abs(await window.locator('.document-scroll').evaluate(el => el.scrollTop) - scroll) < 2);
   const recent = await window.evaluate(() => window.transplate.recent());
   assert.equal(recent.length, 2);
+  // Restarting/reloading restores drafts and preferences without enabling update networking.
+  await window.getByRole('button', { name: '設定と更新', exact: true }).click();
+  const settings = window.getByRole('dialog', { name: '設定と更新' });
+  await settings.getByRole('switch', { name: 'バックグラウンドで自動更新' }).click();
+  await window.waitForFunction(async () => (await window.transplate.updates()).background);
+  assert.equal((await window.evaluate(() => window.transplate.updates())).phase, 'unsupported');
+  await screenshot('artifacts/update-settings.png');
+  await settings.getByRole('button', { name: '設定を閉じる' }).click();
+  await window.reload();
+  await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === 'First project draft, not saved.');
+  assert.equal((await window.evaluate(() => window.transplate.updates())).background, true);
   assert.deepEqual(errors, []);
   console.log(`Desktop smoke passed: click/Shift flipping, comment without flipping, stable sentence layout, math/units/macros, PDF/SVG figures, project switching with drafts, Git review workflow.\nArtifacts: artifacts/review-ja.png, artifacts/review-en-pdf.png, artifacts/preview-figures.png\nTemporary project: ${root}`);
 } catch (error) {
