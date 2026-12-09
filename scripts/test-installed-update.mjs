@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { _electron as electron } from 'playwright';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { cp, mkdir, mkdtemp, readdir, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
@@ -52,6 +52,12 @@ async function until(predicate, label) {
 }
 let app;
 try {
+  // Inspect the compiled executable manifests as well as the configuration.
+  for (const executable of [baseline, path.join(output, `Transplate-Setup-${version}-x64.exe`)]) {
+    const manifest = [...(await readFile(executable)).toString('utf8').matchAll(/<requestedExecutionLevel[^>]*>/g)].map(match => match[0]);
+    assert.equal(manifest.length, 1, 'installer must contain an execution-level manifest');
+    assert.match(manifest[0], /level="asInvoker"/, 'installer must not request administrator privileges');
+  }
   await exec(baseline, ['/S', `/D=${installDir}`], { timeout: 120000, windowsHide: true });
   assert.equal(installedVersion(), '0.0.0');
   assert.ok(!(await readdir(path.join(installDir, 'resources'))).includes('elevate.exe'));
