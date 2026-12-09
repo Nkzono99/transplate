@@ -11,6 +11,7 @@ const PdfViewer = lazy(() => import('./components/PdfViewer').then(module => ({ 
 
 const api = window.transplate;
 const names = { ja: '日本語', en: 'English' };
+const noMatches: SentenceMatch[] = [];
 type Modal = 'clone' | 'git' | 'log' | null;
 type ProjectView = { language: Language; mode: 'pdf' | 'reader' | 'tex'; drafts: Record<string, string>; selection: SelectionResult | null; zoom: number; scroll: number };
 function restoredViews(): Map<string, ProjectView> {
@@ -22,6 +23,7 @@ function restoredViews(): Map<string, ProjectView> {
 
 export function App() {
   const [project, setProject] = useState<Project | null>(null);
+  const [assetVersion, setAssetVersion] = useState(0);
   const [language, setLanguage] = useState<Language>('ja');
   const [mode, setMode] = useState<'pdf' | 'reader' | 'tex'>('pdf');
   const [selection, setSelection] = useState<SelectionResult | null>(null);
@@ -61,13 +63,14 @@ export function App() {
   const draft = drafts[draftKey] ?? '';
   const other = language === 'ja' ? 'en' : 'ja';
   currentView.current = project ? { root: project.root, language, mode, drafts, selection, zoom } : null;
-  function rememberView() {
+  function rememberView(persist = true) {
     const view = currentView.current;
-    if (view) views.current.set(view.root, { ...view, scroll: document.querySelector('.document-scroll')?.scrollTop ?? 0 });
+    if (view) { views.current.delete(view.root); views.current.set(view.root, { ...view, selection: view.selection ? { ...view.selection, candidates: [] } : null, scroll: document.querySelector('.document-scroll')?.scrollTop ?? 0 }); }
     // Synchronous persistence also runs before Electron closes windows for an update.
-    localStorage.setItem('transplate.views', JSON.stringify([...views.current].slice(-20).map(([root, view]) => [root, { ...view, selection: view.selection ? { ...view.selection, candidates: [] } : null }])));
+    if (persist) localStorage.setItem('transplate.views', JSON.stringify([...views.current].slice(-20)));
   }
   function displayProject(next: Project) {
+    setAssetVersion(value => value + 1);
     const view = views.current.get(next.root);
     setProject(next); setLanguage(view?.language ?? 'ja'); setMode(view?.mode ?? 'pdf');
     setDrafts(view?.drafts ?? {}); setZoom(view?.zoom ?? 1.05); setFilter(''); setFlips({}); setFlipReset(value => value + 1);
@@ -102,7 +105,9 @@ export function App() {
     return () => { stop(); stopOpen(); };
   }, []);
   useEffect(() => {
-    try { rememberView(); } catch { setError('入力途中のコメントをPCに保持できませんでした。終了前に TeX に保存してください。'); }
+    rememberView(false);
+    const timer = setTimeout(() => { try { rememberView(); } catch { setError('入力途中のコメントをPCに保持できませんでした。終了前に TeX に保存してください。'); } }, 250);
+    return () => clearTimeout(timer);
   }, [project?.root, language, mode, drafts, selection, zoom]);
   useEffect(() => {
     const save = () => { try { rememberView(); } catch { /* a visible error is already shown by autosave */ } };
@@ -123,9 +128,9 @@ export function App() {
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4500); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => {
     let canceled = false; setPdf(null);
-    if (api && doc?.pdf) api.pdf(language).then(data => { if (!canceled) setPdf(data); }).catch(err => { if (!canceled) setError(err.message); });
+    if (api && mode === 'pdf' && doc?.pdf) api.pdf(language).then(data => { if (!canceled) setPdf(data); }).catch(err => { if (!canceled) setError(err.message); });
     return () => { canceled = true; };
-  }, [project?.root, language, doc?.pdfTime]);
+  }, [project?.root, language, doc?.pdfTime, mode]);
 
   useEffect(() => { localStorage.setItem('transplate.clickToFlip', String(clickToFlip)); }, [clickToFlip]);
   useEffect(() => { if (api) api.recent().then(setRecentProjects).catch(() => {}); }, [project?.root]);
@@ -171,9 +176,9 @@ export function App() {
     } catch (err) { if (id === sequence.current) setError((err as Error).message); }
   }, [busy]);
 
-  function offerComment(request: SelectionRequest, point: { x: number; y: number }) {
+  const offerComment = useCallback((request: SelectionRequest, point: { x: number; y: number }) => {
     setCommentAction({ request: { ...request, interaction: undefined }, x: Math.min(window.innerWidth - 120, Math.max(10, point.x)), y: Math.min(window.innerHeight - 50, point.y + 7) });
-  }
+  }, []);
   async function beginComment(request: SelectionRequest) {
     setCommentAction(null);
     const result = await choose({ ...request, interaction: undefined });
@@ -244,7 +249,7 @@ export function App() {
   const shown = paragraphs.filter(p => !filter || `${p.text} ${p.section}`.toLowerCase().includes(filter.toLowerCase()));
   const comments = project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [];
 
-  return <PreviewProvider project={project} language={language}><div className={`app${shift ? ' is-shifting' : ''}`}>
+  return <PreviewProvider project={project} language={language} assetVersion={assetVersion}><div className={`app${shift ? ' is-shifting' : ''}`}>
     <header className="app-header">
       <div className="brand"><span className="brand-symbol"><img src={appIcon} alt="" aria-hidden="true" /></span><span>transplate<span className="brand-period">.</span></span><span className="preview-tag">DESKTOP</span></div>
       <div className="project-switcher">
@@ -255,7 +260,7 @@ export function App() {
         <button className="quiet" disabled={!!busy || !api} onClick={() => void openProject()}><FolderOpen size={15} />開く</button>
         <button className="icon-button" title="GitHub からクローン" aria-label="GitHub からクローン" disabled={!!busy || !api} onClick={() => setModal('clone')}><Github size={17} /></button>
         <div className="divider" />
-        <button className="quiet" disabled={!project?.git.upstream || !!busy} onClick={() => void perform('Pull 中', () => api!.pull(), r => { setProject(r.project); setLog(r.output); setSelection(null); setNotice('Pull が完了しました'); })}><ArrowDown size={15} />Pull</button>
+        <button className="quiet" disabled={!project?.git.upstream || !!busy} onClick={() => void perform('Pull 中', () => api!.pull(), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setSelection(null); setNotice('Pull が完了しました'); })}><ArrowDown size={15} />Pull</button>
         <button className="button-dark" disabled={!project?.git.available || !!busy} onClick={showGit}><GitCommitHorizontal size={16} />Commit & Push{project && project.git.files.length > 0 && <span className="dark-count">{project.git.files.length}</span>}</button>
       </div>
     </header>
@@ -282,22 +287,22 @@ export function App() {
           <label className="search"><Search size={14} /><input placeholder="本文を検索" value={filter} onChange={e => { setFilter(e.target.value); if (e.target.value) setMode('reader'); }} /></label>
           <div className="outline-heading">目次<span>{sections.length}</span></div>
           <nav className="outline">{sections.map((section, index) => <button key={section} onClick={() => { const p = paragraphs.find(p => p.section === section); if (p) { setFilter(''); focusParagraph(p); } }}><span className="section-number">{String(index + 1).padStart(2, '0')}</span><span>{section}</span><ChevronRight size={12} /></button>)}</nav>
-          <div className="sidebar-bottom"><button className="quiet update-settings-button" onClick={() => setShowUpdates(true)}><Settings size={13} />設定と更新{updateState?.phase === 'downloaded' && <span className="path-dot" />}</button><div className="local-status"><span className="path-dot" />ローカルの原稿を編集中</div><div className="git-mini"><GitBranch size={13} /><span>{project.git.branch || 'Git 未接続'}</span><span>↑{project.git.ahead} ↓{project.git.behind}</span></div><button className="quiet" disabled={!!busy} onClick={() => void perform('再読込み', () => api!.refresh(), p => { setProject(p); setSelection(null); setNotice('原稿を再読込みしました'); })}><RefreshCw size={13} />再読込み</button></div>
+          <div className="sidebar-bottom"><button className="quiet update-settings-button" onClick={() => setShowUpdates(true)}><Settings size={13} />設定と更新{updateState?.phase === 'downloaded' && <span className="path-dot" />}</button><div className="local-status"><span className="path-dot" />ローカルの原稿を編集中</div><div className="git-mini"><GitBranch size={13} /><span>{project.git.branch || 'Git 未接続'}</span><span>↑{project.git.ahead} ↓{project.git.behind}</span></div><button className="quiet" disabled={!!busy} onClick={() => void perform('再読込み', () => api!.refresh(), p => { setProject(p); setAssetVersion(value => value + 1); setSelection(null); setNotice('原稿を再読込みしました'); })}><RefreshCw size={13} />再読込み</button></div>
         </aside>
 
         <section className="document-area">
           <div className="document-scroll" onScroll={() => setCommentAction(null)}>
-            {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}<button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button></div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} clickToFlip={clickToFlip} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
-              {mode === 'pdf' && <div className="build-banner"><FileText size={19} /><div><strong>まだ PDF がありません</strong><span>現在は本文プレビューです。TeX をビルドすると組版された PDF を表示します。</span></div><button className="button-outline" disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setLog(r.output); setNotice('PDF を作成しました'); })}>TeX をビルド</button></div>}
+            {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}<button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button></div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} clickToFlip={clickToFlip} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
+              {mode === 'pdf' && <div className="build-banner"><FileText size={19} /><div><strong>まだ PDF がありません</strong><span>現在は本文プレビューです。TeX をビルドすると組版された PDF を表示します。</span></div><button className="button-outline" disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を作成しました'); })}>TeX をビルド</button></div>}
               <article className={`paper ${mode === 'tex' ? 'source-paper' : ''}`} style={{ '--reader-scale': zoom } as React.CSSProperties}
                 onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect}>
                 <div className="paper-eyebrow">{language === 'ja' ? '日本語原稿' : 'ENGLISH MANUSCRIPT'}<span>{mode === 'tex' ? 'TEX SOURCE' : 'READING VIEW'}</span></div><h1>{project.title}</h1><div className="paper-rule" />
-                {shown.map((p, index) => <div key={p.id} className="paragraph-group">{(index === 0 || shown[index - 1].section !== p.section) && <h2>{p.section}</h2>}<div className={`paragraph ${selection?.source.id === p.id ? 'selected' : ''}`} id={p.id} data-paragraph={p.id}><button className="paragraph-action" title="反転せずに段落へコメント" aria-label={`段落 ${p.ordinal + 1} を添削`} onClick={() => void beginComment({ language, paragraphId: p.id, quote: p.text })}><Plus size={15} /></button>{mode === 'tex' ? <pre><SentenceText raw={p.raw} matches={flips[p.id]?.matches ?? []} language={other} code /></pre> : <p><SentenceText raw={p.raw} matches={flips[p.id]?.matches ?? []} language={other} /></p>}<span className="paragraph-comments">{project.comments.filter(c => c.file === p.file && c.line >= p.line - 8 && c.line <= p.endLine).length > 0 && <MessageSquare size={12} />}</span></div></div>)}
+                {shown.map((p, index) => <div key={p.id} className="paragraph-group">{(index === 0 || shown[index - 1].section !== p.section) && <h2>{p.section}</h2>}<div className={`paragraph ${selection?.source.id === p.id ? 'selected' : ''}`} id={p.id} data-paragraph={p.id}><button className="paragraph-action" title="反転せずに段落へコメント" aria-label={`段落 ${p.ordinal + 1} を添削`} onClick={() => void beginComment({ language, paragraphId: p.id, quote: p.text })}><Plus size={15} /></button>{mode === 'tex' ? <pre><SentenceText raw={p.raw} matches={flips[p.id]?.matches ?? noMatches} language={other} code /></pre> : <p><SentenceText raw={p.raw} matches={flips[p.id]?.matches ?? noMatches} language={other} /></p>}<span className="paragraph-comments">{project.comments.filter(c => c.file === p.file && c.line >= p.line - 8 && c.line <= p.endLine).length > 0 && <MessageSquare size={12} />}</span></div></div>)}
                 <div className="paper-end">{language === 'ja' ? '原稿の終わり' : 'END OF MANUSCRIPT'}</div>
               </article>
             </>}
           </div>
-          <footer className="document-footer"><span><Circle size={7} fill="currentColor" />{mode === 'pdf' && pdf ? 'PDF' : mode === 'tex' ? 'TeX ソース' : '本文プレビュー'}</span><span>{paragraphs.length} 段落 · {names[language]}</span><button disabled={!paragraphs.length || !!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setLog(r.output); setMode('pdf'); setNotice('PDF を更新しました'); })}><RefreshCw size={12} />ビルド</button></footer>
+          <footer className="document-footer"><span><Circle size={7} fill="currentColor" />{mode === 'pdf' && pdf ? 'PDF' : mode === 'tex' ? 'TeX ソース' : '本文プレビュー'}</span><span>{paragraphs.length} 段落 · {names[language]}</span><button disabled={!paragraphs.length || !!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setMode('pdf'); setNotice('PDF を更新しました'); })}><RefreshCw size={12} />ビルド</button></footer>
         </section>
 
         <aside className="review-panel">
@@ -316,7 +321,7 @@ export function App() {
 
     {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} />}
     {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setModal(null); }}><section className={`modal ${modal === 'git' ? 'git-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'clone' ? 'GitHub からクローン' : modal === 'git' ? 'Commit & Push' : '実行ログ'}><div className="modal-heading"><h2>{modal === 'clone' ? <><Github size={20} />GitHub からクローン</> : modal === 'git' ? <><GitCommitHorizontal size={21} />Commit & Push</> : '実行ログ'}</h2><button className="icon-button" aria-label="閉じる" disabled={!!busy} onClick={() => setModal(null)}><X size={18} /></button></div>
-      {modal === 'clone' ? <><p>paperops で執筆したリポジトリを開きます。<br />保存先のフォルダーは次の画面で選択します。</p><label>リポジトリ URL<input autoFocus placeholder="https://github.com/owner/paper-name" value={cloneURL} onChange={e => setCloneURL(e.target.value)} /></label><p className="small muted">認証には、PC に設定済みの Git / SSH 認証を使います。</p><button className="button-dark full" disabled={!cloneURL.trim() || !!busy} onClick={() => void perform('クローン中', () => api!.clone(cloneURL.trim()), p => { if (p) { rememberView(); displayProject(p); } })}><ArrowDown size={15} />クローンして開く</button></> : modal === 'log' ? <pre className="log-output">{log || 'まだ実行ログはありません。'}</pre> : project && <><div className="git-summary"><GitBranch size={14} />{project.git.branch}<span>↑{project.git.ahead} 未 Push · ↓{project.git.behind}</span></div><p className="small muted">コミットするファイルを選択してください。添削のある原稿と、保存した対応情報が初期選択されます。</p><div className="file-list">{project.git.files.length ? project.git.files.map(f => <label key={f.path}><input type="checkbox" checked={pickedFiles.includes(f.path)} onChange={e => { setPickedFiles(current => e.target.checked ? [...current, f.path] : current.filter(p => p !== f.path)); setDiff(''); }} /><code>{f.status}</code><span>{f.path}</span></label>) : <div className="clean-tree"><Check size={16} />変更はすべてコミット済みです。</div>}</div><button className="quiet" disabled={!pickedFiles.length || !!busy} onClick={() => void perform('差分を取得', () => api!.diff(pickedFiles), setDiff)}><Code2 size={14} />選択ファイルの差分を見る</button>{diff && <pre className="diff-output">{diff}</pre>}<label>コミットメッセージ<input value={message} onChange={e => setMessage(e.target.value)} /></label><div className="git-buttons"><button className="button-outline" disabled={!pickedFiles.length || !message.trim() || !!busy} onClick={() => void perform('コミット中', () => api!.commit(message, pickedFiles), r => { setProject(r.project); setLog(r.output); setPickedFiles([]); setDiff(''); setNotice('コミットしました'); })}><GitCommitHorizontal size={15} />Commit</button><button className="button-dark" disabled={!project.git.remote || !!busy} onClick={() => void perform('Push 中', () => api!.push(), r => { setProject(r.project); setLog(r.output); setNotice('Push が完了しました'); })}><ArrowUp size={15} />Push{project.git.ahead > 0 && ` (${project.git.ahead})`}</button></div><div className="remote-label">{project.git.remote || 'リモートが未設定です。Git で origin を設定してください。'}</div></>}
+      {modal === 'clone' ? <><p>paperops で執筆したリポジトリを開きます。<br />保存先のフォルダーは次の画面で選択します。</p><label>リポジトリ URL<input autoFocus placeholder="https://github.com/owner/paper-name" value={cloneURL} onChange={e => setCloneURL(e.target.value)} /></label><p className="small muted">認証には、PC に設定済みの Git / SSH 認証を使います。</p><button className="button-dark full" disabled={!cloneURL.trim() || !!busy} onClick={() => void perform('クローン中', () => api!.clone(cloneURL.trim()), p => { if (p) { rememberView(); displayProject(p); } })}><ArrowDown size={15} />クローンして開く</button></> : modal === 'log' ? <pre className="log-output">{log || 'まだ実行ログはありません。'}</pre> : project && <><div className="git-summary"><GitBranch size={14} />{project.git.branch}<span>↑{project.git.ahead} 未 Push · ↓{project.git.behind}</span></div><p className="small muted">コミットするファイルを選択してください。添削のある原稿と、保存した対応情報が初期選択されます。</p><div className="file-list">{project.git.files.length ? project.git.files.map(f => <label key={f.path}><input type="checkbox" checked={pickedFiles.includes(f.path)} onChange={e => { setPickedFiles(current => e.target.checked ? [...current, f.path] : current.filter(p => p !== f.path)); setDiff(''); }} /><code>{f.status}</code><span>{f.path}</span></label>) : <div className="clean-tree"><Check size={16} />変更はすべてコミット済みです。</div>}</div><button className="quiet" disabled={!pickedFiles.length || !!busy} onClick={() => void perform('差分を取得', () => api!.diff(pickedFiles), setDiff)}><Code2 size={14} />選択ファイルの差分を見る</button>{diff && <pre className="diff-output">{diff}</pre>}<label>コミットメッセージ<input value={message} onChange={e => setMessage(e.target.value)} /></label><div className="git-buttons"><button className="button-outline" disabled={!pickedFiles.length || !message.trim() || !!busy} onClick={() => void perform('コミット中', () => api!.commit(message, pickedFiles), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setPickedFiles([]); setDiff(''); setNotice('コミットしました'); })}><GitCommitHorizontal size={15} />Commit</button><button className="button-dark" disabled={!project.git.remote || !!busy} onClick={() => void perform('Push 中', () => api!.push(), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('Push が完了しました'); })}><ArrowUp size={15} />Push{project.git.ahead > 0 && ` (${project.git.ahead})`}</button></div><div className="remote-label">{project.git.remote || 'リモートが未設定です。Git で origin を設定してください。'}</div></>}
     </section></div>}
     {commentAction && <button className="selection-comment-action" style={{ left: commentAction.x, top: commentAction.y }} onMouseDown={event => event.preventDefault()} onClick={() => void beginComment(commentAction.request)}><MessageSquare size={14} />コメント</button>}
     <button className="log-button" title="実行ログ" aria-label="実行ログ" onClick={() => setModal('log')}><Code2 size={13} /></button>

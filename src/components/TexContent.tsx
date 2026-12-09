@@ -1,11 +1,11 @@
 import katex from 'katex';
-import { Fragment, useMemo } from 'react';
+import { Fragment, memo, useMemo } from 'react';
 import { texTokens, previewMathMacros } from '../shared/tex';
 import type { Language } from '../shared/types';
 import { usePreview } from './PreviewContext';
 import { Figure } from './Figure';
 
-export function TexContent({ raw, language: specifiedLanguage }: { raw: string; language?: Language }) {
+export const TexContent = memo(function TexContent({ raw, language: specifiedLanguage }: { raw: string; language?: Language }) {
   const { project, language: currentLanguage } = usePreview();
   const language = specifiedLanguage ?? currentLanguage;
   const context = project?.documents[language].tex;
@@ -19,4 +19,4 @@ export function TexContent({ raw, language: specifiedLanguage }: { raw: string; 
     const html = katex.renderToString(expression, { macros: { ...previewMathMacros }, displayMode: piece.display, throwOnError: false, trust: false, strict: false, maxExpand: 1000, output: 'htmlAndMathml' });
     return <span key={index} className={piece.display ? 'display-math' : 'inline-math'} dangerouslySetInnerHTML={{ __html: html }} />;
   })}</>;
-}
+});

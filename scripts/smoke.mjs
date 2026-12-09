@@ -232,8 +232,10 @@ try {
   assert.equal((await window.evaluate(() => window.transplate.updates())).phase, 'unsupported');
   await screenshot('artifacts/update-settings.png');
   await settings.getByRole('button', { name: '設定を閉じる' }).click();
+  // Reload before the debounced autosave; beforeunload must flush the newest edit.
+  await window.getByLabel('添削コメント', { exact: true }).fill('Draft written immediately before reload.');
   await window.reload();
-  await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === 'First project draft, not saved.');
+  await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === 'Draft written immediately before reload.');
   assert.equal((await window.evaluate(() => window.transplate.updates())).background, true);
   await window.setViewportSize({ width: 1020, height: 640 });
   assert.ok(await window.locator('.project-title').isVisible(), 'project title must survive a short display');

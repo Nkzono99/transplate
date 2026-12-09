@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef } from 'react';
+import { Fragment, memo, useLayoutEffect, useMemo, useRef } from 'react';
 import { splitSentences } from '../shared/sentences';
 import type { Language, SentenceMatch } from '../shared/types';
 import { TexContent } from './TexContent';
@@ -51,11 +51,11 @@ function StableSentence({ raw, translated, indices, index, language, code }: { r
   </span>;
 }
 
-export function SentenceText({ raw, matches, language, code = false }: { raw: string; matches: SentenceMatch[]; language: Language; code?: boolean }) {
+export const SentenceText = memo(function SentenceText({ raw, matches, language, code = false }: { raw: string; matches: SentenceMatch[]; language: Language; code?: boolean }) {
   const sentences = useMemo(() => splitSentences(raw), [raw]);
   return <>{sentences.map(sentence => {
     const flipped = matches.find(match => match.sourceIndices.includes(sentence.index));
     if (flipped && flipped.sourceIndices[0] !== sentence.index) return null;
     return <Fragment key={sentence.index}><StableSentence raw={flipped?.sourceRaw ?? sentence.raw} translated={flipped?.targetRaw} indices={flipped?.sourceIndices ?? [sentence.index]} index={sentence.index} language={language} code={code} />{code ? '\n' : ' '}</Fragment>;
   })}</>;
-}
+});

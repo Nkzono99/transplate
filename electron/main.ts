@@ -5,7 +5,7 @@ import { readFile, writeFile, stat, rename } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { ProjectService } from './project';
 import { git } from './git';
-import updaterPackage from 'electron-updater';
+import { LazyUpdater } from './lazy-updater';
 import { UpdateController } from './update-controller';
 import type { RecentProject } from '../src/shared/types';
 
@@ -51,7 +51,6 @@ if (!primaryInstance) app.quit();
 app.on('second-instance', () => { if (window) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
 if (primaryInstance) app.whenReady().then(async () => {
   if (process.platform === 'win32') app.setAppUserModelId('io.transplate.desktop');
-  const { autoUpdater } = updaterPackage;
   const preferences = path.join(app.getPath('userData'), 'updates.json');
   const background = await readFile(preferences, 'utf8').then(text => JSON.parse(text).background === true, () => false).catch(() => false);
   // A test feed is accepted only in the isolated smoke process, and only on loopback.
@@ -59,10 +58,9 @@ if (primaryInstance) app.whenReady().then(async () => {
   if (testFeed) {
     const url = new URL(testFeed);
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') throw new Error('Test update feed must use loopback');
-    autoUpdater.setFeedURL({ provider: 'generic', url: url.href });
   }
   const supported = process.platform === 'win32' && app.isPackaged && existsSync(path.join(process.resourcesPath, 'transplate-installed')) && (!process.env.TRANSPLATE_SMOKE || !!testFeed);
-  updates = new UpdateController(autoUpdater, {
+  updates = new UpdateController(new LazyUpdater(testFeed), {
     version: app.getVersion(), supported, background,
     reason: '自動更新は Windows インストーラー版で利用できます。開発版・フォルダー版の更新は配布ページから行ってください。',
     save: async enabled => { await writeFile(`${preferences}.tmp`, JSON.stringify({ background: enabled })); await rename(`${preferences}.tmp`, preferences); },
