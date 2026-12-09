@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Language, Paragraph, Project, SelectionRequest, SelectionResult, SentenceMatch, RecentProject, UpdateState } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
+import appIcon from './assets/app-icon.svg';
 import { TexContent } from './components/TexContent';
 import { SentenceText } from './components/SentenceText';
 import { alignSentences } from './shared/sentences';
@@ -245,7 +246,7 @@ export function App() {
 
   return <PreviewProvider project={project} language={language}><div className={`app${shift ? ' is-shifting' : ''}`}>
     <header className="app-header">
-      <div className="brand"><span className="brand-symbol"><Languages size={20} /></span><span>transplate<span className="brand-period">.</span></span><span className="preview-tag">DESKTOP</span></div>
+      <div className="brand"><span className="brand-symbol"><img src={appIcon} alt="" aria-hidden="true" /></span><span>transplate<span className="brand-period">.</span></span><span className="preview-tag">DESKTOP</span></div>
       <div className="project-switcher">
         <button className="header-project" aria-label="論文プロジェクトを切り替え" aria-expanded={projectPicker} disabled={!!busy} onClick={() => setProjectPicker(open => !open)}>{project ? <><span className="path-dot" /><span title={project.root}>{project.root.split(/[\\/]/).at(-1)}</span><span className="slash">/</span><GitBranch size={13} /><span>{project.git.branch || 'local'}</span></> : <span>プロジェクトを選ぶ</span>}<ChevronDown size={13} /></button>
         {projectPicker && <div className="project-menu"><div className="project-menu-title">論文プロジェクト</div>{recentProjects.map(recent => <button key={recent.root} disabled={!!busy} onClick={() => void activateProject(recent.root)}><span className="project-choice"><strong>{recent.title}</strong><small>{recent.root}</small></span>{project?.root === recent.root && <Check size={14} />}</button>)}<button className="project-menu-open" disabled={!!busy} onClick={() => void openProject()}><FolderOpen size={14} />別のプロジェクトを開く</button></div>}

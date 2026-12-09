@@ -1,5 +1,7 @@
 # Transplate
 
+<img src="src/assets/app-icon.svg" width="72" height="72" alt="Transplate アイコン" />
+
 **transparent + translate** — 日本語と英語を透かして読む、LaTeX 原稿の添削デスクトップ。
 
 paperops で書いた日本語・英語の LaTeX 原稿を読むためのデスクトップアプリです。文を反転して対訳を読んだり、反転させずに添削コメントを付けられます。コメントは **選択元の言語の TeX** に `%>` で保存します。
@@ -122,5 +124,11 @@ Windows CI でテスト・ビルド・GUI 操作に続き、旧版 `0.0.0` を�
 コード署名を導入する場合は GitHub Actions secrets の `CSC_LINK`（証明書）と `CSC_KEY_PASSWORD` を設定します。署名設定があるビルドは更新元の発行者検証も有効にします。証明書や鍵はリポジトリに入れないでください。公開済みバージョンのファイルを差し替えず、修正には新しいバージョンとタグを使います。
 
 関連: [paperops](https://github.com/Nkzono99/paperops)
+
+## ライセンス
+
+Transplate は [Apache License 2.0](LICENSE) で公開しています。著作権表示は [NOTICE](NOTICE)、同梱する外部ライブラリのライセンスは [Third-party notices](docs/THIRD_PARTY_NOTICES.md) を参照してください。
+
+アプリアイコンの元データは `src/assets/app-icon.svg` です。`npm run icons:build` で Windows 用の複数サイズを含む ICO と PNG を生成します。通常のビルド時にも生成し、アプリ本体・ウィンドウ・インストーラーに使用します。
 
 旧名 Transpalate の `% transpalate:comment`・`% transpalate:pair`、`.transpalate/alignment.json`、`[transpalate]` 設定も読み込めます。新しく保存するコメント・対応情報は Transplate の名前を使います。

@@ -50,6 +50,7 @@ const primaryInstance = !app.isPackaged || process.env.TRANSPLATE_SMOKE === '1' 
 if (!primaryInstance) app.quit();
 app.on('second-instance', () => { if (window) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
 if (primaryInstance) app.whenReady().then(async () => {
+  if (process.platform === 'win32') app.setAppUserModelId('io.transplate.desktop');
   const { autoUpdater } = updaterPackage;
   const preferences = path.join(app.getPath('userData'), 'updates.json');
   const background = await readFile(preferences, 'utf8').then(text => JSON.parse(text).background === true, () => false).catch(() => false);
@@ -76,7 +77,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     { label: '表示', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { role: 'resetZoom' }] },
     { label: 'ヘルプ', submenu: [{ label: '更新を確認', click: () => { window.webContents.send('update:open'); void updates.check(); } }] },
   ]));
-  window = new BrowserWindow({ width: 1480, height: 960, minWidth: 1020, minHeight: 680, backgroundColor: '#FBFBFB', title: 'Transplate', show: !process.env.TRANSPLATE_SMOKE, webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: process.env.TRANSPLATE_SMOKE !== '1' } });
+  window = new BrowserWindow({ width: 1480, height: 960, minWidth: 1020, minHeight: 680, backgroundColor: '#FBFBFB', title: 'Transplate', icon: path.join(here, process.platform === 'win32' ? '../dist/app-icon.ico' : '../dist/app-icon.png'), show: !process.env.TRANSPLATE_SMOKE, webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: process.env.TRANSPLATE_SMOKE !== '1' } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
