@@ -115,8 +115,11 @@ if (primaryInstance) app.whenReady().then(async () => {
   }, true);
   handle('project:refresh', () => service.refresh(), true);
   handle('project:pdf', async language => {
+    const root = service.root;
+    if (service.project?.root !== root) return null;
     const file = await service.pdfFile(language);
-    return file ? pdfSources.add(service.root, path.relative(service.root, file)) : null;
+    if (service.root !== root) return null;
+    return file ? pdfSources.add(root, path.relative(root, file)) : null;
   });
   handle('project:figure', request => service.figure(request));
   handle('review:select', request => service.select(request));
