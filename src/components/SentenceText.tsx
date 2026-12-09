@@ -1,0 +1,61 @@
+import { Fragment, useLayoutEffect, useMemo, useRef } from 'react';
+import { splitSentences } from '../shared/sentences';
+import type { Language, SentenceMatch } from '../shared/types';
+import { TexContent } from './TexContent';
+import { usePreview } from './PreviewContext';
+
+function StableSentence({ raw, translated, indices, index, language, code }: { raw: string; translated?: string; indices: number[]; index: number; language: Language; code: boolean }) {
+  const outer = useRef<HTMLSpanElement>(null), original = useRef<HTMLSpanElement>(null);
+  const layer = useRef<HTMLSpanElement>(null), target = useRef<HTMLSpanElement>(null), indent = useRef<HTMLSpanElement>(null);
+  const { project } = usePreview();
+  useLayoutEffect(() => {
+    if (!translated || code || !outer.current || !layer.current || !target.current || !original.current) return;
+    const container = outer.current.closest<HTMLElement>('p,pre'); if (!container) return;
+    if (original.current.querySelector('.embedded-figure,.display-math')) { outer.current.dataset.layout = 'expanded'; return; }
+    let disposed = false, lastSize = '';
+    function measure() {
+      if (disposed || !container || !outer.current || !layer.current || !target.current || !original.current || !indent.current) return;
+      const style = getComputedStyle(container), size = `${container.clientWidth}:${style.fontSize}:${style.lineHeight}`;
+      lastSize = size;
+      outer.current.dataset.layout = 'measuring';
+      const parent = container.getBoundingClientRect();
+      const source = [...original.current.getClientRects()].filter(r => r.width > .1 && r.height > .1);
+      if (!source.length) { outer.current.dataset.layout = 'expanded'; return; }
+      const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 2;
+      layer.current.style.width = `${container.clientWidth}px`;
+      layer.current.style.left = '0px'; layer.current.style.top = '0px';
+      indent.current.style.width = `${Math.max(0, source[0].left - parent.left)}px`;
+      indent.current.style.height = `${lineHeight}px`;
+      const first = target.current.getClientRects()[0];
+      if (!first) { outer.current.dataset.layout = 'expanded'; return; }
+      layer.current.style.top = `${source[0].top - first.top}px`;
+      const translatedRects = [...target.current.getClientRects()].filter(r => r.width > .1 && r.height > .1);
+      const fits = translatedRects.length <= source.length && translatedRects.every((rect, i) => {
+        const available = source[i];
+        return available && rect.left >= available.left - .75 && rect.right <= available.right + .75 && Math.abs(rect.top - available.top) < Math.max(2, lineHeight * .2);
+      });
+      outer.current.dataset.layout = fits ? 'preserved' : 'expanded';
+    }
+    measure();
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(container);
+      if (`${container.clientWidth}:${style.fontSize}:${style.lineHeight}` !== lastSize) measure();
+    });
+    observer.observe(container);
+    document.fonts.ready.then(measure); document.fonts.addEventListener('loadingdone', measure);
+    return () => { disposed = true; observer.disconnect(); document.fonts.removeEventListener('loadingdone', measure); };
+  }, [raw, translated, code, project]);
+  return <span ref={outer} className={`sentence${translated ? ' sentence-flipped' : ''}`} data-sentence={index} data-source-indices={indices.join(',')} data-flipped={!!translated} data-layout={translated ? code ? 'expanded' : 'measuring' : undefined} title={translated ? 'クリック・Shift＋クリックで元の文に戻す' : 'クリック反転モード、または Shift＋クリックで対訳を表示'}>
+    <span ref={original} className="sentence-original">{code ? raw : <TexContent raw={raw} />}</span>
+    {translated && <span ref={layer} className="sentence-translation"><span ref={indent} className="sentence-indent" aria-hidden="true" /><span ref={target} className="sentence-translated-content">{code ? translated : <TexContent raw={translated} language={language} />}</span></span>}
+  </span>;
+}
+
+export function SentenceText({ raw, matches, language, code = false }: { raw: string; matches: SentenceMatch[]; language: Language; code?: boolean }) {
+  const sentences = useMemo(() => splitSentences(raw), [raw]);
+  return <>{sentences.map(sentence => {
+    const flipped = matches.find(match => match.sourceIndices.includes(sentence.index));
+    if (flipped && flipped.sourceIndices[0] !== sentence.index) return null;
+    return <Fragment key={sentence.index}><StableSentence raw={flipped?.sourceRaw ?? sentence.raw} translated={flipped?.targetRaw} indices={flipped?.sourceIndices ?? [sentence.index]} index={sentence.index} language={language} code={code} />{code ? '\n' : ' '}</Fragment>;
+  })}</>;
+}

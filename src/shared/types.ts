@@ -1,0 +1,109 @@
+export type Language = 'ja' | 'en';
+export interface Paragraph {
+  id: string;
+  language: Language;
+  file: string;
+  key: string;
+  ordinal: number;
+  line: number;
+  endLine: number;
+  raw: string;
+  text: string;
+  hash: string;
+  section: string;
+  marker?: string;
+}
+export interface ReviewComment {
+  id: string;
+  file: string;
+  language: Language;
+  line: number;
+  body: string;
+  quote: string;
+  managed: boolean;
+}
+export interface DocumentInfo {
+  main: string;
+  pdf?: string;
+  pdfTime?: number;
+  stale: boolean;
+  paragraphs: Paragraph[];
+  tex?: TexContext;
+}
+export interface TexMacro { body: string; args: number; optional?: string }
+export interface TexContext { macros: Record<string, TexMacro>; graphicsPaths: string[] }
+export interface FigureRequest { language: Language; path: string; root: string }
+export interface FigureAsset { file: string; mime: string; data: Uint8Array }
+export interface RecentProject { root: string; title: string; lastOpened: number }
+export interface GitFile { path: string; status: string }
+export interface GitStatus {
+  available: boolean;
+  branch: string;
+  remote?: string;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+  files: GitFile[];
+}
+export interface Alignment { source: string; target: string; sourceHash: string; targetHash: string }
+export interface Project {
+  root: string;
+  title: string;
+  documents: Record<Language, DocumentInfo>;
+  comments: ReviewComment[];
+  alignments: Alignment[];
+  git: GitStatus;
+}
+export interface SelectionRequest {
+  language: Language;
+  quote: string;
+  paragraphId?: string;
+  page?: number;
+  x?: number;
+  y?: number;
+  sentenceIndices?: number[];
+  interaction?: 'flip';
+}
+export interface SentenceMatch {
+  sourceIndices: number[];
+  targetIndices: number[];
+  sourceRaw: string;
+  targetRaw: string;
+  estimated: boolean;
+}
+export interface SelectionResult {
+  source: Paragraph;
+  target?: Paragraph;
+  candidates: Paragraph[];
+  quote: string;
+  match: 'confirmed' | 'marker' | 'estimated' | 'none';
+  location: 'text' | 'synctex' | 'paragraph';
+  sentences: SentenceMatch[];
+}
+export interface CommentRequest {
+  paragraphId: string;
+  expectedHash: string;
+  body: string;
+  quote: string;
+}
+export interface OperationResult { project: Project; output: string }
+export interface DesktopAPI {
+  initial(): Promise<Project | null>;
+  recent(): Promise<RecentProject[]>;
+  activate(root: string): Promise<Project>;
+  open(): Promise<Project | null>;
+  clone(url: string): Promise<Project | null>;
+  refresh(): Promise<Project>;
+  pdf(language: Language): Promise<Uint8Array | null>;
+  figure(request: FigureRequest): Promise<FigureAsset>;
+  select(request: SelectionRequest): Promise<SelectionResult>;
+  comment(request: CommentRequest): Promise<Project>;
+  removeComment(id: string): Promise<Project>;
+  align(sourceId: string, targetId: string): Promise<Project>;
+  build(language: Language): Promise<OperationResult>;
+  pull(): Promise<OperationResult>;
+  commit(message: string, files: string[]): Promise<OperationResult>;
+  push(): Promise<OperationResult>;
+  diff(files: string[]): Promise<string>;
+}
+declare global { interface Window { transplate?: DesktopAPI } }

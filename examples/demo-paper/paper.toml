@@ -1,0 +1,9 @@
+[paper]
+title = "Boundary conditions in particle simulations"
+lang = "ja"
+main = "manuscript/main.tex"
+
+[build]
+engine = "xelatex"
+bib = "none"
+tex_bin = ""

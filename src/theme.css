@@ -1,0 +1,26 @@
+/* Night Owl Light (No Italics), matching the user's VS Code workbench palette.
+   Original Night Owl theme by Sarah Drasner, MIT licensed. */
+:root {
+  color-scheme: light;
+  --theme-bg: #F6F6F6;
+  --theme-panel: #F0F0F0;
+  --theme-paper: #FBFBFB;
+  --theme-fg: #403F53;
+  --theme-secondary: #63717F;
+  --theme-muted: #788296;
+  --theme-subtle: #93A1A1;
+  --theme-border: #D9D9D9;
+  --theme-accent: #2AA298;
+  --theme-accent-hover: #21867F;
+  --theme-accent-text: #147C75;
+  --theme-accent-soft: #E3F1EF;
+  --theme-selection: #D3E8F8;
+  --theme-purple: #994CC3;
+  --theme-blue: #4876D6;
+  --theme-error: #DE3D3B;
+  --theme-warning: #A77B00;
+  --theme-warning-bg: #FFF6D6;
+  --theme-inverse: #403F53;
+  --theme-inverse-text: #FBFBFB;
+  --theme-inverse-muted: #CADDDC;
+}

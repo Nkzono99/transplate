@@ -1,0 +1,32 @@
+import path from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { extractTexContext, stripTexComments } from '../src/shared/tex';
+import type { TexContext } from '../src/shared/types';
+import { inside, portable } from './manuscript';
+
+export async function loadTexContext(root: string, main: string) {
+  const files = new Map<string, string>();
+  let context: TexContext = { macros: {}, graphicsPaths: [] };
+  const workdir = path.dirname(main);
+  async function visit(relative: string) {
+    if (files.size >= 400) return;
+    let absolute: string;
+    try { absolute = await inside(root, relative); } catch (error: any) { if (error.code === 'ENOENT') return; throw error; }
+    const file = portable(path.relative(root, absolute)); if (files.has(file)) return;
+    const raw = stripTexComments(await readFile(absolute, 'utf8')); files.set(file, raw);
+    // Apply definitions in input order, as TeX does.
+    const inputs = /\\(?:input|include)\s*\{([^}]+)\}/g;
+    let offset = 0;
+    for (let match; (match = inputs.exec(raw));) {
+      context = extractTexContext(raw.slice(offset, match.index), context);
+      if (!/[\\#]/.test(match[1])) {
+        const name = path.extname(match[1]) ? match[1] : `${match[1]}.tex`;
+        await visit(path.join(workdir, name));
+      }
+      offset = inputs.lastIndex;
+    }
+    context = extractTexContext(raw.slice(offset), context);
+  }
+  await visit(main);
+  return { context, files };
+}

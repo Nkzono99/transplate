@@ -1,0 +1,60 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cp, mkdtemp, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { splitSentences, alignSentences } from '../src/shared/sentences';
+import { ProjectService } from '../electron/project';
+
+test('Japanese and English prose splits by sentence, retaining TeX math, decimals and abbreviations', () => {
+  const raw = 'Fig. 2 shows $x=2.5$ and \\textit{a value}. We follow Smith et al. and use Eq.~(1). This is last.';
+  const sentences = splitSentences(raw);
+  assert.equal(sentences.length, 3);
+  assert.equal(sentences[0].raw, 'Fig. 2 shows $x=2.5$ and \\textit{a value}.');
+  assert.ok(sentences[1].raw.includes('et al.'));
+  assert.deepEqual(splitSentences('結果は $x=2.5$ である。次の文を読む。').map(s => s.raw), ['結果は $x=2.5$ である。', '次の文を読む。']);
+  assert.ok(sentences.every(s => raw.slice(s.start, s.end) === s.raw));
+});
+
+test('formatted sentences and PDF paragraph gaps preserve sentence boundaries', () => {
+  assert.deepEqual(splitSentences('\\emph{First sentence.} Another sentence.').map(s => s.raw), ['\\emph{First sentence.}', 'Another sentence.']);
+  assert.deepEqual(splitSentences('Title\n\nAbstract\n\nThe first line continues\nonto a second line. Next sentence.').map(s => s.raw), ['Title', 'Abstract', 'The first line continues\nonto a second line.', 'Next sentence.']);
+  assert.equal(splitSentences('Value $x. y$ remains. Next.').length, 2);
+});
+
+test('ordered sentence matches isolate the requested sentence rather than the entire paragraph', () => {
+  const matches = alignSentences('第一の文。第二の文。第三の文。', 'First sentence. Second sentence. Third sentence.');
+  assert.equal(matches.length, 3);
+  assert.deepEqual(matches[1].sourceIndices, [1]);
+  assert.equal(matches[1].targetRaw, 'Second sentence.');
+  assert.equal(matches[1].estimated, true);
+});
+
+test('sentence alignment covers splits and merges without dropping or duplicating a sentence', () => {
+  const matches = alignSentences('最初の結果を示す。\\ref{eq:one} により電子とイオンの両方の応答を詳しく計算する。最後の結果を示す。', 'We show the first result. We compute the electron response using \\ref{eq:one}. We also compute the ion response in detail. We show the final result.');
+  assert.deepEqual(matches.flatMap(m => m.sourceIndices), [0, 1, 2]);
+  assert.deepEqual(matches.flatMap(m => m.targetIndices), [0, 1, 2, 3]);
+  assert.ok(matches.some(m => m.targetIndices.length === 2));
+});
+
+test('flipping a Japanese sentence returns just its English counterpart and saves the original Japanese quote', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'transplate-sentence-'));
+  await cp('examples/demo-paper', root, { recursive: true });
+  const service = new ProjectService(); const project = await service.open(root);
+  const source = project.documents.ja.paragraphs[0];
+  const englishPath = path.join(root, 'manuscript/en/sections/abstract.tex');
+  const english = await readFile(englishPath, 'utf8');
+  const result = await service.select({ language: 'ja', paragraphId: source.id, quote: '', sentenceIndices: [1], interaction: 'flip' });
+  assert.equal(result.sentences.length, 1);
+  assert.match(result.sentences[0].targetRaw, /^We compare/);
+  assert.ok(!result.sentences[0].targetRaw.includes('We examine'));
+  assert.match(result.quote, /^計算領域を広げる/);
+  const saved = await service.comment({ paragraphId: result.source.id, expectedHash: result.source.hash, quote: result.quote, body: '比較対象を具体的に。' });
+  assert.equal(saved.comments[0].language, 'ja');
+  assert.equal(saved.comments[0].quote, result.quote);
+  assert.equal(await readFile(englishPath, 'utf8'), english);
+  const reverse = await service.select({ language: 'en', quote: 'We compare enlarging', interaction: 'flip' });
+  assert.deepEqual(reverse.sentences[0].sourceIndices, [1]);
+  assert.match(reverse.sentences[0].targetRaw, /^計算領域を広げる/);
+  await assert.rejects(service.select({ language: 'ja', paragraphId: source.id, quote: '', sentenceIndices: [99], interaction: 'flip' }), /選び直し/);
+});

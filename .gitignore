@@ -1,0 +1,25 @@
+node_modules/
+dist/
+dist-electron/
+release/
+artifacts/
+.validation/
+.DS_Store
+*.log
+
+# Local credentials and editor state
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+.vscode/
+.idea/
+Thumbs.db
+.transplate/
+.transpalate/
+
+# Additional generated review captures; README uses review-ja.png.
+docs/images/review-en-pdf.png
+docs/images/preview-figures.png

@@ -1,0 +1,97 @@
+import type { SentenceMatch } from './types';
+
+export interface Sentence {
+  index: number;
+  start: number;
+  end: number;
+  raw: string;
+}
+
+const abbreviations = /(?:\b(?:e\.g|i\.e|et\s+al|figs?|eqs?|refs?|secs?|dr|mr|mrs|prof|vs|approx|no|vol)|\b[A-Z])\.$/i;
+
+/** Keep TeX groups and mathematics intact; punctuation there is not a prose boundary. */
+export function splitSentences(raw: string): Sentence[] {
+  const sentences: Sentence[] = [];
+  let start = 0, braces = 0;
+  let math = '';
+  function append(end: number) {
+    let from = start;
+    while (from < end && /\s/.test(raw[from])) from++;
+    while (end > from && /\s/.test(raw[end - 1])) end--;
+    if (end > from) sentences.push({ index: sentences.length, start: from, end, raw: raw.slice(from, end) });
+  }
+  for (let i = 0; i < raw.length; i++) {
+    const char = raw[i];
+    if (char === '\\') {
+      const delimiter = raw.slice(i, i + 2);
+      if (delimiter === '\\(' || delimiter === '\\[') math = delimiter === '\\(' ? '\\)' : '\\]';
+      else if (delimiter === math) math = '';
+      const environment = /^\\(begin|end)\{((?:equation|align|gather)\*?)\}/.exec(raw.slice(i));
+      if (environment) { math = environment[1] === 'begin' ? environment[2] : ''; i += environment[0].length - 1; }
+      else i++;
+      continue;
+    }
+    if (char === '$') {
+      const delimiter = raw[i + 1] === '$' ? '$$' : '$';
+      if (!math) math = delimiter; else if (math === delimiter) math = '';
+      if (delimiter === '$$') i++;
+      continue;
+    }
+    if (math) continue;
+    if (!braces && char === '\n' && raw[i + 1] === '\n') { append(i); start = i + 2; i++; continue; }
+    if (char === '{') { braces++; continue; }
+    if (char === '}') braces = Math.max(0, braces - 1);
+    const groupedEnding = char === '}' && !braces ? /[。！？.!?]\}+$/.exec(raw.slice(start, i + 1)) : null;
+    const punctuation = groupedEnding?.[0][0] ?? char;
+    if (braces || !/[。！？.!?]/.test(punctuation)) continue;
+    if (punctuation === '.' && !groupedEnding && (/\d/.test(raw[i - 1] ?? '') && /\d/.test(raw[i + 1] ?? '') || abbreviations.test(raw.slice(start, i + 1)))) continue;
+    let end = i + 1;
+    while (end < raw.length && /[。！？.!?」』”’"')\]}]/.test(raw[end])) end++;
+    if (/[.!?]/.test(punctuation) && end < raw.length && !/\s/.test(raw[end])) continue;
+    append(end); start = end; i = end - 1;
+  }
+  append(raw.length);
+  return sentences;
+}
+
+const length = (raw: string) => Math.max(1, raw.replace(/\\[A-Za-z]+/g, '').replace(/[^\p{L}\p{N}]/gu, '').length);
+const anchors = (raw: string) => new Set(raw.match(/\\(?:cite\w*|(?:eq)?ref)\{[^}]*\}|\\[A-Za-z]{3,}|\d+(?:\.\d+)?/g) ?? []);
+
+/** Monotonic alignment, allowing a translated sentence to split or merge. This is an estimate. */
+export function alignSentences(sourceRaw: string, targetRaw: string): SentenceMatch[] {
+  const source = splitSentences(sourceRaw), target = splitSentences(targetRaw);
+  const make = (i: number, a: number, j: number, b: number): SentenceMatch => ({
+    sourceIndices: source.slice(i, i + a).map(s => s.index),
+    targetIndices: target.slice(j, j + b).map(s => s.index),
+    sourceRaw: source.slice(i, i + a).map(s => s.raw).join(' '),
+    targetRaw: target.slice(j, j + b).map(s => s.raw).join(' '),
+    estimated: source.length !== 1 || target.length !== 1,
+  });
+  if (!source.length || !target.length) return [];
+  if (source.length === target.length) return source.map((_, i) => make(i, 1, i, 1));
+  // Bound work for malformed files containing an entire manuscript as one paragraph.
+  if (source.length > 300 || target.length > 300) return [];
+  const ratio = length(sourceRaw) / length(targetRaw);
+  const costs = Array.from({ length: source.length + 1 }, () => Array(target.length + 1).fill(Infinity));
+  const previous = new Map<string, [number, number, number, number]>();
+  costs[0][0] = 0;
+  for (let i = 0; i <= source.length; i++) for (let j = 0; j <= target.length; j++) {
+    if (!Number.isFinite(costs[i][j])) continue;
+    for (const [a, b] of [[1, 1], [1, 2], [2, 1], [1, 3], [3, 1]]) {
+      if (i + a > source.length || j + b > target.length) continue;
+      const left = source.slice(i, i + a).map(s => s.raw).join(' '), right = target.slice(j, j + b).map(s => s.raw).join(' ');
+      const leftAnchors = anchors(left), rightAnchors = anchors(right);
+      const shared = [...leftAnchors].filter(x => rightAnchors.has(x)).length;
+      const mismatch = leftAnchors.size + rightAnchors.size ? 1 - 2 * shared / (leftAnchors.size + rightAnchors.size) : 0;
+      const cost = costs[i][j] + Math.log(length(left) / length(right) / ratio) ** 2 + .35 * (a + b - 2) + .6 * mismatch;
+      if (cost < costs[i + a][j + b]) { costs[i + a][j + b] = cost; previous.set(`${i + a}:${j + b}`, [i, j, a, b]); }
+    }
+  }
+  const result: SentenceMatch[] = [];
+  let i = source.length, j = target.length;
+  while (i || j) {
+    const step = previous.get(`${i}:${j}`); if (!step) return [];
+    const [fromI, fromJ, a, b] = step; result.unshift(make(fromI, a, fromJ, b)); i = fromI; j = fromJ;
+  }
+  return result;
+}

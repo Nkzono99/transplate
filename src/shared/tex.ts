@@ -1,0 +1,174 @@
+import type { TexContext, TexMacro } from './types';
+
+export interface Group { value: string; end: number }
+export function groupAt(raw: string, position: number, open = '{', close = '}'): Group | undefined {
+  while (/\s/.test(raw[position] ?? '') && position < raw.length) position++;
+  if (raw[position] !== open) return;
+  const start = ++position; let depth = 1;
+  for (; position < raw.length; position++) {
+    if (raw[position] === '\\') { position++; continue; }
+    if (raw[position] === open) depth++;
+    if (raw[position] === close && --depth === 0) return { value: raw.slice(start, position), end: position + 1 };
+  }
+}
+
+export function stripTexComments(raw: string) {
+  return raw.split('\n').map(line => {
+    for (let i = 0; i < line.length; i++) if (line[i] === '%') {
+      let slashes = 0; for (let j = i - 1; j >= 0 && line[j] === '\\'; j--) slashes++;
+      if (!(slashes % 2)) return line.slice(0, i);
+    }
+    return line;
+  }).join('\n');
+}
+
+export function extractTexContext(raw: string, base: TexContext = { macros: {}, graphicsPaths: [] }): TexContext {
+  const context: TexContext = { macros: { ...base.macros }, graphicsPaths: [...base.graphicsPaths] };
+  raw = stripTexComments(raw);
+  const commands = /\\(newcommand|renewcommand|providecommand|DeclareMathOperator|def|graphicspath)\*?/g;
+  for (let match; (match = commands.exec(raw));) {
+    let at = commands.lastIndex;
+    if (match[1] === 'graphicspath') {
+      const outer = groupAt(raw, at); if (!outer) continue;
+      const paths = [...outer.value.matchAll(/\{([^{}]*)\}/g)].map(m => m[1]);
+      context.graphicsPaths = [...new Set([...context.graphicsPaths, ...paths])];
+      commands.lastIndex = outer.end; continue;
+    }
+    const named = groupAt(raw, at);
+    const direct = /^\s*(\\[A-Za-z@]+)/.exec(raw.slice(at));
+    const name = named?.value.trim() ?? direct?.[1];
+    if (!name || !/^\\[A-Za-z@]+$/.test(name)) continue;
+    at = named?.end ?? at + direct![0].length;
+    let args = 0, optional: string | undefined;
+    if (match[1] === 'def') {
+      const parameters = /^[^{]*/.exec(raw.slice(at))![0];
+      args = Math.max(0, ...[...parameters.matchAll(/#([1-9])/g)].map(m => +m[1])); at += parameters.length;
+    } else {
+      const count = groupAt(raw, at, '[', ']');
+      if (count) { args = Number(count.value); at = count.end; const defaultValue = groupAt(raw, at, '[', ']'); if (defaultValue) { optional = defaultValue.value; at = defaultValue.end; } }
+    }
+    const body = groupAt(raw, at); if (!body || !Number.isInteger(args) || args > 9 || args < 0) continue;
+    const definition: TexMacro = { args, body: match[1] === 'DeclareMathOperator' ? `\\operatorname{${body.value}}` : body.value, ...(optional === undefined ? {} : { optional }) };
+    if (match[1] !== 'providecommand' || !context.macros[name]) context.macros[name] = definition;
+    commands.lastIndex = body.end;
+  }
+  return context;
+}
+
+export function expandTexMacros(raw: string, macros: Record<string, TexMacro> = {}) {
+  let expansions = 0;
+  for (let pass = 0; pass < 20; pass++) {
+    let changed = false, result = '';
+    for (let i = 0; i < raw.length;) {
+      const command = /^\\[A-Za-z@]+/.exec(raw.slice(i));
+      const macro = command && Object.hasOwn(macros, command[0]) ? macros[command[0]] : undefined;
+      if (!command || !macro || expansions >= 2000) { result += raw[i++]; continue; }
+      let at = i + command[0].length;
+      const args: string[] = [];
+      if (macro.optional !== undefined) { const value = groupAt(raw, at, '[', ']'); args.push(value?.value ?? macro.optional); if (value) at = value.end; }
+      let valid = true;
+      while (args.length < macro.args) {
+        while (at < raw.length && /\s/.test(raw[at])) at++;
+        const value = groupAt(raw, at);
+        if (value) { args.push(value.value); at = value.end; }
+        else if (at < raw.length && raw[at] !== '\\') args.push(raw[at++]);
+        else { valid = false; break; }
+      }
+      if (!valid) { result += raw[i++]; continue; }
+      result += macro.body.replace(/#([1-9])/g, (_, n) => args[Number(n) - 1] ?? '');
+      if (!macro.args && raw.slice(at, at + 2) === '{}') at += 2;
+      i = at; changed = true; expansions++;
+    }
+    raw = result;
+    if (raw.length > 500_000) return raw.slice(0, 500_000);
+    if (!changed) break;
+  }
+  return raw;
+}
+
+export type TexToken = { kind: 'text' | 'math' | 'sup' | 'sub'; value: string; display?: boolean } | { kind: 'graphic'; value: string; options: string };
+const symbols: Record<string, string> = {
+  textmu: 'µ', micro: 'µ', textdegree: '°', textcelsius: '°C', texttimes: '×', AA: 'Å',
+  textendash: '–', textemdash: '—', textasciitilde: '~', textasciicircum: '^', textbackslash: '\\',
+  LaTeX: 'LaTeX', TeX: 'TeX', ldots: '…', dots: '…', quad: ' ', qquad: ' ',
+};
+const mathEnvironments: Record<string, string> = {
+  equation: 'gathered', 'equation*': 'gathered', align: 'aligned', 'align*': 'aligned',
+  gather: 'gathered', 'gather*': 'gathered', multline: 'gathered', 'multline*': 'gathered',
+  eqnarray: 'aligned', 'eqnarray*': 'aligned', flalign: 'aligned', 'flalign*': 'aligned',
+  alignat: 'alignedat', 'alignat*': 'alignedat', displaymath: 'gathered', math: '',
+};
+
+export function texTokens(input: string, context?: TexContext): TexToken[] {
+  const raw = expandTexMacros(stripTexComments(input), context?.macros)
+    .replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (all, hex, decimal) => { const n = parseInt(hex ?? decimal, hex ? 16 : 10); return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : all; })
+    .replace(/&nbsp;/g, ' ').replace(/&micro;/g, 'µ').replace(/&amp;/g, '&');
+  const tokens: TexToken[] = [];
+  let carry = '';
+  const flush = () => { if (carry) { tokens.push({ kind: 'text', value: carry.replace(/\s+/g, ' ') }); carry = ''; } };
+  const math = (value: string, display = false) => { flush(); tokens.push({ kind: 'math', value: value.replace(/\\(?:label|nonumber)\s*(?:\{[^}]*\})?/g, ''), display }); };
+  function closing(delimiter: string, start: number) {
+    for (let at = start; (at = raw.indexOf(delimiter, at)) >= 0; at += delimiter.length) {
+      let slashes = 0; for (let i = at - 1; i >= 0 && raw[i] === '\\'; i--) slashes++;
+      if (!(slashes % 2)) return at;
+    }
+    return -1;
+  }
+  for (let i = 0; i < raw.length;) {
+    if (raw[i] === '$') {
+      const delimiter = raw[i + 1] === '$' ? '$$' : '$'; const end = closing(delimiter, i + delimiter.length);
+      if (end >= 0) { math(raw.slice(i + delimiter.length, end), delimiter === '$$'); i = end + delimiter.length; continue; }
+    }
+    if (raw.slice(i, i + 2) === '\\(' || raw.slice(i, i + 2) === '\\[') {
+      const display = raw[i + 1] === '['; const end = raw.indexOf(display ? '\\]' : '\\)', i + 2);
+      if (end >= 0) { math(raw.slice(i + 2, end), display); i = end + 2; continue; }
+    }
+    const command = /^\\([A-Za-z@]+|.)\*?/.exec(raw.slice(i));
+    if (command) {
+      const name = command[1]; let at = i + command[0].length;
+      const argument = groupAt(raw, at);
+      if (name === 'begin' && argument && Object.hasOwn(mathEnvironments, argument.value)) {
+        const endToken = `\\end{${argument.value}}`, end = raw.indexOf(endToken, argument.end);
+        if (end >= 0) {
+          const env = mathEnvironments[argument.value], body = raw.slice(argument.end, end);
+          math(env ? `\\begin{${env}}${body}\\end{${env}}` : body, argument.value !== 'math'); i = end + endToken.length; continue;
+        }
+      }
+      if (name === 'includegraphics') {
+        const options = groupAt(raw, at, '[', ']'); if (options) at = options.end;
+        const file = groupAt(raw, at);
+        if (file) { flush(); tokens.push({ kind: 'graphic', value: file.value, options: options?.value ?? '' }); i = file.end; continue; }
+      }
+      if (name === 'ensuremath' && argument) { math(argument.value); i = argument.end; continue; }
+      if (['textsuperscript', 'textsubscript', 'sp', 'sb'].includes(name) && argument) { flush(); tokens.push({ kind: name === 'textsubscript' || name === 'sb' ? 'sub' : 'sup', value: argument.value }); i = argument.end; continue; }
+      if (['label', 'bibliography', 'bibliographystyle', 'vspace', 'hspace', 'color', 'setlength'].includes(name) && argument) { i = argument.end; continue; }
+      if (['begin', 'end'].includes(name) && argument) { const options = groupAt(raw, argument.end, '[', ']'); i = options?.end ?? argument.end; continue; }
+      if (name === 'caption' || name === 'captionof') {
+        const options = groupAt(raw, at, '[', ']'); if (options) at = options.end;
+        const caption = groupAt(raw, at); if (caption) { flush(); tokens.push(...texTokens(caption.value, context)); i = caption.end; continue; }
+      }
+      if (name === 'textcolor' || name === 'colorbox') { if (argument) { i = argument.end; continue; } }
+      if (/^(?:cite\w*|(?:eq)?ref)$/.test(name)) {
+        const option = groupAt(raw, at, '[', ']'); if (option) at = option.end;
+        const ref = groupAt(raw, at); if (ref) { carry += ` [${ref.value}] `; i = ref.end; continue; }
+      }
+      if (['textbf', 'textit', 'emph', 'textrm', 'textnormal', 'text', 'mbox', 'footnote', 'url'].includes(name) && argument) { flush(); tokens.push(...texTokens(argument.value, context)); i = argument.end; continue; }
+      if (Object.hasOwn(symbols, name)) { carry += symbols[name]; i = at; if (raw.slice(i, i + 2) === '{}') i += 2; continue; }
+      if (/^[%&#_$ {}]$/.test(name)) { carry += name; i = at; continue; }
+      if ([',', ';', ':', '!', '\\'].includes(name)) { carry += ' '; i = at; continue; }
+      if (['centering', 'small', 'footnotesize', 'noindent', 'raggedright', 'protect'].includes(name)) { i = at; continue; }
+      carry += command[0]; i = at; continue;
+    }
+    if (raw[i] === '^' || raw[i] === '_') {
+      const argument = groupAt(raw, i + 1), single = /^[+-]?\d+|^[A-Za-z]/.exec(raw.slice(i + 1));
+      if (argument || single) { flush(); tokens.push({ kind: raw[i] === '^' ? 'sup' : 'sub', value: argument?.value ?? single![0] }); i = argument?.end ?? i + 1 + single![0].length; continue; }
+    }
+    const legacyPower = raw[i] === '`' && /[A-Za-zµΩ]/.test(raw[i - 1] ?? '') ? /^`([+-]?\d+)`/.exec(raw.slice(i)) : null;
+    if (legacyPower) { flush(); tokens.push({ kind: 'sup', value: legacyPower[1] }); i += legacyPower[0].length; continue; }
+    if (raw[i] !== '{' && raw[i] !== '}') carry += raw[i] === '~' ? '\u00a0' : raw[i];
+    i++;
+  }
+  flush(); return tokens;
+}
+
+export const previewMathMacros: Record<string, string> = { '\\textmu': '\\mu', '\\textdegree': '{}^{\\circ}', '\\textcelsius': '{}^{\\circ}\\mathrm{C}' };

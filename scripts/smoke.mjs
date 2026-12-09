@@ -1,0 +1,231 @@
+import { _electron as electron } from 'playwright';
+import electronPath from 'electron';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+
+const base = await mkdtemp(path.join(os.tmpdir(), 'transplate-desktop-'));
+const root = path.join(base, 'sample-paper');
+await cp('examples/demo-paper', root, { recursive: true });
+const secondRoot = path.join(base, 'second-paper');
+await cp('examples/demo-paper', secondRoot, { recursive: true });
+await writeFile(path.join(secondRoot, 'paper.toml'), (await readFile(path.join(secondRoot, 'paper.toml'), 'utf8')).replace('Boundary conditions in particle simulations', 'Second manuscript project'));
+await mkdir(path.join(root, 'figures'), { recursive: true });
+await writeFile(path.join(root, 'manuscript/preview-numbers.tex'), '\\newcommand{\\previewCurrent}{4.5}\n');
+const previewSource = String.raw`\section{Preview checks}\label{sec:preview}
+
+Prefix. The deliberately long original sentence occupies several lines of the paragraph so that a shorter translation should preserve the entire original footprint and every following character should keep its original position. The following sentence stays exactly here.
+
+The current is \previewCurrent{}~\textmu A/m$^2$, solar; $x+
+y$ and \ensuremath{\alpha^2} are rendered.
+
+\begin{figure}[ht]
+\includegraphics[width=0.6\linewidth]{preview}
+\caption{A sample boundary response $x^2$.}
+\end{figure}
+
+\includegraphics[width=0.4\linewidth]{preview-image.svg}
+`;
+const previewTarget = previewSource.replace('The deliberately long original sentence occupies several lines of the paragraph so that a shorter translation should preserve the entire original footprint and every following character should keep its original position.', 'Short.');
+await writeFile(path.join(root, 'manuscript/sections/preview-checks.tex'), previewSource);
+await writeFile(path.join(root, 'manuscript/en/sections/preview-checks.tex'), previewTarget);
+for (const language of ['ja','en']) {
+  const main = path.join(root, language === 'ja' ? 'manuscript/main.tex' : 'manuscript/en/main.tex');
+  const relative = language === 'ja' ? '' : '../';
+  const content = (await readFile(main,'utf8')).replace('\\begin{document}', `\\input{${relative}preview-numbers}\n\\graphicspath{{${relative}../figures/}}\n\\begin{document}`).replace('\\end{document}', '\\input{sections/preview-checks}\n\\end{document}');
+  await writeFile(main,content);
+}
+await writeFile(path.join(root, 'figures/preview-image.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="90"><rect width="240" height="90" fill="#E3F1EF"/><rect x="20" y="20" width="80" height="50" rx="5" fill="#2AA298"/><path d="M110 45h35m-10-10 10 10-10 10" stroke="#403F53" fill="none" stroke-width="3"/><rect x="155" y="20" width="65" height="50" rx="5" fill="#994CC3"/></svg>');
+const figure = await PDFDocument.create(); const figurePage = figure.addPage([400,180]);
+figurePage.drawRectangle({x:20,y:30,width:120,height:120,color:rgb(.16,.63,.6)});
+figurePage.drawLine({start:{x:160,y:90},end:{x:230,y:90},thickness:3,color:rgb(.25,.25,.32)});
+figurePage.drawRectangle({x:250,y:30,width:120,height:120,color:rgb(.6,.3,.76)});
+await writeFile(path.join(root,'figures/preview.pdf'),await figure.save());
+await mkdir(path.join(root, 'build/en'), { recursive: true });
+await mkdir('artifacts', { recursive: true });
+const pdf = await PDFDocument.create();
+const page = pdf.addPage([595, 842]);
+const font = await pdf.embedFont(StandardFonts.TimesRoman);
+page.drawText('Boundary conditions in particle simulations', { x: 50, y: 770, size: 21, font, color: rgb(.15, .18, .13) });
+page.drawText('Abstract', { x: 50, y: 712, size: 16, font });
+const lines = [
+  'We examine the effect of boundary conditions on the results of particle simulations.',
+  'We compare enlarging the computational domain with incorporating the response',
+  'outside the domain into the boundary conditions. The latter approach reproduces',
+  'the reference solution in a smaller domain.',
+];
+lines.forEach((text, i) => page.drawText(text, { x: 50, y: 675 - i * 20, size: 12, font }));
+await writeFile(path.join(root, 'build/en/main.pdf'), await pdf.save());
+const git = args => execFileSync('git', args, { cwd: root, windowsHide: true, encoding: 'utf8' });
+git(['init']); git(['config', 'user.name', 'Desktop test']); git(['config', 'user.email', 'desktop@example.invalid']);
+git(['add', '.']); git(['commit', '-m', 'initial']);
+const env = { ...process.env, TRANSPLATE_PROJECT: root, TRANSPLATE_SMOKE: '1' };
+delete env.ELECTRON_RUN_AS_NODE;
+const packaged = process.argv[2] === '--packaged' ? path.resolve(process.argv[3]) : undefined;
+const app = await electron.launch({ executablePath: packaged ?? electronPath, args: [...(packaged ? [] : ['.']), `--user-data-dir=${path.join(base, 'user-data')}`, '--disable-features=CalculateNativeWinOcclusion'], env, timeout: 30000 });
+const errors = [];
+let window;
+async function screenshot(file) {
+  await window.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
+  const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString('base64'));
+  await writeFile(file, Buffer.from(png, 'base64'));
+}
+try {
+  window = await app.firstWindow();
+  window.setDefaultTimeout(15000);
+  window.on('pageerror', error => errors.push(error.message));
+  window.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await window.getByRole('heading', { name: 'Boundary conditions in particle simulations', exact: true }).first().waitFor();
+  // Select Japanese with a real Shift-drag, then save a comment.
+  await window.getByRole('button', { name: '本文', exact: true }).click();
+  const sentence = index => window.locator('[data-paragraph]').first().locator(`[data-sentence="${index}"]`);
+  await sentence(0).click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-flipped') === 'true');
+  assert.match(await sentence(0).innerText(), /We examine/);
+  assert.match(await sentence(1).innerText(), /計算領域/);
+  await sentence(0).click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-flipped') === 'false');
+  assert.match(await sentence(0).innerText(), /本研究では/);
+  // Independent flips can coexist, and Escape restores all sentences.
+  await sentence(0).click({ modifiers: ['Shift'] });
+  await window.locator('.sentence-flipped').waitFor();
+  await sentence(1).click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => document.querySelectorAll('.sentence-flipped').length === 2);
+  await window.keyboard.press('Escape');
+  assert.equal(await window.locator('.sentence-flipped').count(), 0);
+  await sentence(0).click();
+  assert.equal(await window.locator('.sentence-flipped').count(), 0);
+  await window.getByRole('button', { name: 'クリック反転', exact: true }).click();
+  await sentence(0).click();
+  await window.locator('.sentence-flipped').waitFor();
+  await sentence(0).click();
+  await window.waitForFunction(() => !document.querySelector('.sentence-flipped'));
+  await window.getByRole('button', { name: 'クリック反転', exact: true }).click();
+  const first = window.locator('[data-paragraph] p').first();
+  const point = await first.evaluate(element => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT); const node = walker.nextNode();
+    const range = document.createRange(); range.setStart(node, 0); range.setEnd(node, 14);
+    const r = range.getClientRects()[0]; return { x: r.x, y: r.y, width: r.width, height: r.height };
+  });
+  // Plain selection offers a comment without changing either language.
+  await window.mouse.move(point.x + 1, point.y + point.height / 2);
+  await window.mouse.down();
+  await window.mouse.move(point.x + point.width - 1, point.y + point.height / 2, { steps: 12 });
+  await window.mouse.up();
+  await window.locator('.selection-comment-action').waitFor();
+  assert.equal(await window.locator('.sentence-flipped').count(), 0);
+  await window.locator('.selection-comment-action').click();
+  await window.getByLabel('添削コメント', { exact: true }).fill('反転せずに追加したコメント。');
+  await window.getByRole('button', { name: 'コメントを追加', exact: true }).click();
+  await window.waitForFunction(() => !document.querySelector('.busy-bar'));
+  assert.equal(await window.locator('.sentence-flipped').count(), 0);
+  await window.keyboard.down('Shift');
+  await window.mouse.move(point.x + 1, point.y + point.height / 2);
+  await window.mouse.down();
+  await window.mouse.move(point.x + point.width - 1, point.y + point.height / 2, { steps: 12 });
+  await window.mouse.up(); await window.keyboard.up('Shift');
+  await window.getByLabel('添削コメント', { exact: true }).waitFor();
+  await window.locator('.sentence-flipped').waitFor();
+  assert.match(await sentence(0).innerText(), /We examine/);
+  assert.match(await window.locator('.source-quote p').innerText(), /^本研究では/);
+  assert.ok(!(await window.locator('.source-quote p').innerText()).includes('We examine'));
+  await window.getByLabel('添削コメント', { exact: true }).fill('境界条件を比較する目的を、冒頭で具体的に述べてください。');
+  await window.getByRole('button', { name: 'コメントを追加', exact: true }).click();
+  await window.getByRole('status').waitFor();
+  const japanese = await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8');
+  assert.ok(japanese.includes('%> 境界条件を比較する目的を'));
+  await screenshot('artifacts/review-ja.png');
+  // Switch to the actual selectable PDF and select English while viewing the Japanese counterpart.
+  await window.getByRole('button', { name: 'EN English', exact: true }).click();
+  await window.getByRole('button', { name: 'PDF', exact: true }).click();
+  await window.locator('.textLayer span').filter({ hasText: 'We examine the effect' }).first().waitFor();
+  const text = window.locator('.textLayer span').filter({ hasText: 'We examine the effect' }).first();
+  await text.click({ modifiers: ['Shift'] });
+  await window.locator('.pdf-sentence-flip').waitFor();
+  assert.match(await window.locator('.pdf-flip-text').innerText(), /^本研究では/);
+  assert.ok(!(await window.locator('.pdf-flip-text').innerText()).includes('計算領域を広げる'));
+  await window.locator('.pdf-flip-text').click({ modifiers: ['Shift'] });
+  assert.equal(await window.locator('.pdf-sentence-flip').count(), 0);
+  // Clicking a line-wrapped second sentence selects only that complete sentence.
+  await window.locator('.textLayer span').filter({ hasText: 'We compare enlarging' }).first().click({ modifiers: ['Shift'] });
+  await window.locator('.pdf-sentence-flip').waitFor();
+  assert.match(await window.locator('.pdf-flip-text').innerText(), /^計算領域を広げる/);
+  assert.ok(!(await window.locator('.pdf-flip-text').innerText()).includes('後者を使うと'));
+  assert.ok(await window.locator('.pdf-sentence-mark').count() >= 2);
+  await window.keyboard.press('Escape');
+  await window.waitForFunction(() => !document.querySelector('.pdf-sentence-flip'));
+  assert.equal(await window.locator('.pdf-sentence-flip').count(), 0);
+  const box = await text.boundingBox(); assert.ok(box);
+  await window.keyboard.down('Shift');
+  await window.mouse.move(box.x + 1, box.y + box.height / 2);
+  await window.mouse.down();
+  await window.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 15 });
+  await window.mouse.up(); await window.keyboard.up('Shift');
+  await window.getByLabel('添削コメント', { exact: true }).waitFor();
+  await window.locator('.pdf-sentence-flip').waitFor();
+  await window.getByLabel('添削コメント', { exact: true }).fill('State which boundary conditions are compared.');
+  await screenshot('artifacts/review-en-pdf.png');
+  await window.getByRole('button', { name: 'コメントを追加', exact: true }).click();
+  await window.waitForFunction(() => !document.querySelector('.busy-bar'));
+  const english = await readFile(path.join(root, 'manuscript/en/sections/abstract.tex'), 'utf8');
+  assert.ok(english.includes('%> State which boundary conditions are compared.'));
+  assert.equal(await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8'), japanese);
+  // Confirm and persist a reverse translation link.
+  await window.getByText('対応を確認・変更', { exact: true }).click();
+  await window.getByRole('button', { name: 'この対応を保存', exact: true }).click();
+  await window.getByText('確認済み', { exact: true }).waitFor();
+  // Review the real diff and commit through the GUI.
+  await window.getByRole('button', { name: /Commit & Push/ }).click();
+  await window.getByRole('button', { name: '選択ファイルの差分を見る', exact: true }).click();
+  await window.locator('.diff-output').waitFor();
+  assert.ok((await window.locator('.diff-output').textContent()).includes('%>'));
+  await window.getByRole('button', { name: 'Commit', exact: true }).click();
+  await window.getByText('変更はすべてコミット済みです。', { exact: true }).waitFor();
+  assert.match(git(['log', '-1', '--format=%s']), /review:/);
+  await window.getByRole('button', { name: '閉じる', exact: true }).click();
+  // Macros, text units and both PDF/image figures render in the text preview.
+  await window.getByRole('button', { name: 'JA 日本語', exact: true }).click();
+  await window.getByRole('button', { name: '本文', exact: true }).click();
+  const layout = window.locator('[data-paragraph]').filter({ hasText: 'The deliberately long original sentence' });
+  await layout.scrollIntoViewIfNeeded();
+  const follower = layout.locator('[data-sentence="2"]');
+  const before = await follower.boundingBox();
+  await layout.locator('[data-sentence="1"]').click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => [...document.querySelectorAll('.sentence-flipped')].some(e => e.getAttribute('data-layout') === 'preserved'));
+  const after = await follower.boundingBox();
+  assert.ok(Math.abs(before.x - after.x) < .75 && Math.abs(before.y - after.y) < .75, `Following text moved: ${JSON.stringify({ before, after })}`);
+  const units = window.locator('[data-paragraph]').filter({ hasText: 'The current is' });
+  assert.match(await units.innerText(), /4\.5/);
+  assert.match(await units.innerText(), /µ A\/m/);
+  assert.equal(await window.locator('.katex-error').count(), 0);
+  assert.ok(!(await window.locator('.outline').innerText()).includes('labelsec:'));
+  await window.locator('.embedded-figure[data-figure="preview"] canvas').waitFor();
+  await window.locator('.embedded-figure img').waitFor();
+  await window.waitForFunction(() => [...document.querySelectorAll('.embedded-figure img')].every(img => img.complete && img.naturalWidth > 0));
+  assert.ok(await window.locator('.embedded-figure canvas').evaluate(canvas => canvas.width > 0 && canvas.height > 0));
+  assert.equal(await window.locator('.figure-error').count(), 0);
+  assert.equal(await window.locator('.document-area .document-toolbar,.document-area .reading-bar').count(), 0);
+  await screenshot('artifacts/preview-figures.png');
+  // Project switching retains unsaved comments and the reader view independently.
+  await window.getByLabel('添削コメント', { exact: true }).fill('First project draft, not saved.');
+  const scroll = await window.locator('.document-scroll').evaluate(el => el.scrollTop);
+  await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, secondRoot);
+  await window.getByRole('button', { name: '開く', exact: true }).click();
+  await window.getByRole('heading', { name: 'Second manuscript project', exact: true }).first().waitFor();
+  await window.getByRole('button', { name: '段落 1 を添削', exact: true }).first().click();
+  await window.getByLabel('添削コメント', { exact: true }).fill('Second project draft, not saved.');
+  await window.getByRole('button', { name: '論文プロジェクトを切り替え', exact: true }).click();
+  await window.locator('.project-menu>button').filter({ hasText: 'Boundary conditions in particle simulations' }).click();
+  await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === 'First project draft, not saved.');
+  assert.ok(Math.abs(await window.locator('.document-scroll').evaluate(el => el.scrollTop) - scroll) < 2);
+  const recent = await window.evaluate(() => window.transplate.recent());
+  assert.equal(recent.length, 2);
+  assert.deepEqual(errors, []);
+  console.log(`Desktop smoke passed: click/Shift flipping, comment without flipping, stable sentence layout, math/units/macros, PDF/SVG figures, project switching with drafts, Git review workflow.\nArtifacts: artifacts/review-ja.png, artifacts/review-en-pdf.png, artifacts/preview-figures.png\nTemporary project: ${root}`);
+} catch (error) {
+  if (window) console.error('Desktop state:', await window.locator('.error-banner').allTextContents(), await window.locator('.source-quote p').allTextContents(), 'PDF flips:', await window.locator('.pdf-sentence-flip').count(), errors);
+  throw error;
+} finally { await app.close(); }
