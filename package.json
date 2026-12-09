@@ -1,6 +1,6 @@
 {
   "name": "transplate",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "Transparent bilingual LaTeX manuscript review desktop",
   "type": "module",
@@ -13,13 +13,21 @@
     "test:desktop": "node scripts/smoke.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "package:dir": "npm run build && node scripts/package.mjs --dir",
-    "icons:build": "node scripts/build-icons.mjs"
+    "icons:build": "node scripts/build-icons.mjs",
+    "dev:tauri:web": "node scripts/tauri.mjs web --dev",
+    "build:tauri:web": "tsc --noEmit && node scripts/tauri.mjs web",
+    "dev:tauri": "tauri dev",
+    "build:tauri": "tauri build --no-bundle -- --locked",
+    "test:tauri": "node scripts/smoke.mjs --tauri src-tauri/target/release/transplate-native.exe"
   },
   "dependencies": {
     "electron-updater": "6.8.11"
   },
   "devDependencies": {
+    "@noble/hashes": "^2.5.0",
     "@resvg/resvg-js": "2.6.2",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.0",
     "@types/katex": "^0.16.7",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
@@ -30,6 +38,7 @@
     "esbuild": "^0.28.2",
     "katex": "^0.19.1",
     "lucide-react": "^0.468.0",
+    "pathe": "^2.0.3",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "playwright": "^1.58.0",

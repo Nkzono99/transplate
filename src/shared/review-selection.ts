@@ -1,0 +1,64 @@
+import type { Alignment, Paragraph, Project, SelectionRequest, SelectionResult } from './types';
+import { normalize, readable } from './manuscript-text';
+import { alignSentences, splitSentences } from './sentences';
+
+export function matchSelection(paragraphs: Paragraph[], quote: string, candidates?: Set<string>): Paragraph {
+  const needle = normalize(quote);
+  if (needle.length < 3) throw new Error('本文をもう少し長く選択してください。');
+  const pool = candidates?.size ? paragraphs.filter(p => candidates.has(p.id)) : paragraphs;
+  const found = pool.filter(p => normalize(p.text).includes(needle));
+  if (found.length === 1) return found[0];
+  if (found.length > 1) throw new Error('同じ文章が複数あります。本文ビューで段落を選択してください。');
+  // PDF line wrapping and TeX ligatures can remove or add characters. Require a strong match.
+  const grams = (s: string) => new Set(Array.from({ length: Math.max(0, s.length - 3) }, (_, i) => s.slice(i, i + 4)));
+  const wanted = grams(needle);
+  const scored = pool.map(p => {
+    const have = grams(normalize(p.text));
+    const score = [...wanted].filter(g => have.has(g)).length / Math.max(1, wanted.size);
+    return { p, score };
+  }).sort((a, b) => b.score - a.score);
+  if (needle.length >= 12 && scored[0]?.score >= 0.85 && (!scored[1] || scored[0].score - scored[1].score > 0.12)) return scored[0].p;
+  throw new Error('選択範囲を TeX の段落へ特定できません。本文ビューで選択し直してください。');
+}
+
+export function findCounterpart(source: Paragraph, other: Paragraph[], alignments: Alignment[]): Pick<SelectionResult, 'target' | 'candidates' | 'match'> {
+  const options = (key: string) => [...other.filter(p => p.key === key), ...other.filter(p => p.key !== key)];
+  const saved = alignments.find(a => (a.source === source.id && a.sourceHash === source.hash) || (a.target === source.id && a.targetHash === source.hash));
+  if (saved) {
+    const target = other.find(p => p.id === (saved.source === source.id ? saved.target : saved.source) && p.hash === (saved.source === source.id ? saved.targetHash : saved.sourceHash));
+    if (target) return { target, candidates: options(target.key), match: 'confirmed' };
+  }
+  const marked = source.marker && other.filter(p => p.marker === source.marker);
+  if (marked && marked.length === 1) return { target: marked[0], candidates: options(marked[0].key), match: 'marker' };
+  const candidates = other.filter(p => p.key === source.key);
+  const target = candidates.find(p => p.ordinal === source.ordinal);
+  return { target, candidates: options(source.key), match: target ? 'estimated' : 'none' };
+}
+
+export function resolveSelection(source: Paragraph, other: Paragraph[], alignments: Alignment[], request: SelectionRequest, location: SelectionResult['location'] = 'paragraph'): SelectionResult {
+    const counterpart = findCounterpart(source, other, alignments);
+    const sourceSentences = splitSentences(source.raw);
+    let indices = request.sentenceIndices;
+    if (indices && (!indices.length || indices.some(i => !Number.isInteger(i) || i < 0 || i >= sourceSentences.length))) throw new Error('文を選び直してください。');
+    if (!indices) {
+      const text = sourceSentences.map(s => normalize(readable(s.raw)));
+      const needle = normalize(request.quote);
+      const start = needle ? text.join('').indexOf(needle) : -1;
+      let offset = 0;
+      indices = text.flatMap((value, i) => {
+        const included = start >= 0 && offset < start + needle.length && offset + value.length > start;
+        offset += value.length; return included ? [i] : [];
+      });
+    }
+    const sentences = counterpart.target ? alignSentences(source.raw, counterpart.target.raw).filter(pair => pair.sourceIndices.some(i => indices!.includes(i))) : [];
+    if (request.interaction === 'flip' && counterpart.target && !sentences.length) throw new Error('選択した文を特定できません。本文ビューで文をクリックしてください。');
+    const selectedSource = sourceSentences.filter(sentence => indices!.includes(sentence.index)).map(sentence => readable(sentence.raw)).join(' ');
+    const quote = request.interaction === 'flip' && sentences.length ? sentences.map(pair => readable(pair.sourceRaw)).join(' ') : request.sentenceIndices && !normalize(source.text).includes(normalize(request.quote)) ? selectedSource : request.quote;
+    return { source, ...counterpart, quote: quote.slice(0, 8000), location, sentences };
+}
+
+export function selectParagraph(project: Project, request: SelectionRequest): SelectionResult {
+  const source = project.documents[request.language].paragraphs.find(p => p.id === request.paragraphId);
+  if (!source) throw new Error('段落を選び直してください。');
+  return resolveSelection(source, project.documents[request.language === 'ja' ? 'en' : 'ja'].paragraphs, project.alignments, request);
+}

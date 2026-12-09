@@ -36,6 +36,8 @@ npm ci
 npm run dev
 ```
 
+[性能計測と最適化](docs/performance.md) と、同じUIを使う [Tauri比較版](docs/tauri.md) も用意しています。通常の配布版は Electron です。
+
 本番ビルドを起動する場合は `npm run build`、`npm start` の順で実行します。Windows で `npm run package` を実行すると、`release/` に NSIS インストーラー、差分更新用の blockmap、`latest.yml` を作ります。`npm run package:dir` は検証用の `release/win-unpacked/Transplate.exe` を作ります。配布物を Git にコミットする必要はありません。
 
 PDF の閲覧には TeX のインストールは不要です。**PDF を新しく作るには、原稿に必要な TeX 環境が必要**です。`paper.toml` の `[build] engine`、`bib`、`tex_bin` を読み、XeLaTeX / LuaLaTeX / pdfLaTeX / upLaTeX / pLaTeX と BibTeX / Biber に対応します。日本語フォントなども原稿側の設定に従います。TeX が見つからない場合は本文プレビューから添削できます。

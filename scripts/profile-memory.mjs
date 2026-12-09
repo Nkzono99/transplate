@@ -5,6 +5,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { launchTauri } from './tauri-session.mjs';
 
 const option = name => { const index = process.argv.indexOf(name); return index < 0 ? undefined : process.argv[index + 1]; };
 const base = await mkdtemp(path.join(os.tmpdir(), 'transplate-memory-'));
@@ -38,13 +39,14 @@ if (!supplied) {
 const env = { ...process.env, TRANSPLATE_SMOKE: '1' };
 delete env.ELECTRON_RUN_AS_NODE; delete env.TRANSPLATE_PROJECT; delete env.TRANSPLATE_DEV_URL;
 const packaged = option('--packaged');
-const app = await electron.launch({ executablePath: packaged ? path.resolve(packaged) : electronPath, args: [...(packaged ? [] : ['.']), `--user-data-dir=${path.join(base, 'profile')}`, '--disable-features=CalculateNativeWinOcclusion'], env });
+const native = option('--tauri') ? await launchTauri({ executable: option('--tauri'), base, folders: [root] }) : null;
+const app = native ? null : await electron.launch({ executablePath: packaged ? path.resolve(packaged) : electronPath, args: [...(packaged ? [] : [option('--app') ? path.resolve(option('--app')) : '.']), `--user-data-dir=${path.join(base, 'profile')}`, '--disable-features=CalculateNativeWinOcclusion'], env });
 const samples = []; const errors = [];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let window;
 async function sample(stage) {
   await sleep(2000);
-  const processes = await app.evaluate(({ app }) => app.getAppMetrics().map(({ type, memory }) => ({ type, privateMiB: (memory.privateBytes ?? 0) / 1024, workingSetMiB: memory.workingSetSize / 1024 })));
+  const processes = native ? await native.metrics() : await app.evaluate(({ app }) => app.getAppMetrics().map(({ type, memory }) => ({ type, privateMiB: (memory.privateBytes ?? 0) / 1024, workingSetMiB: memory.workingSetSize / 1024 })));
   const surfaces = await window.evaluate(() => {
     const canvases = [...document.querySelectorAll('canvas')];
     return { canvasCount: canvases.filter(canvas => canvas.width > 0 && canvas.height > 0).length, canvasMiB: canvases.reduce((bytes, canvas) => bytes + canvas.width * canvas.height * 4, 0) / 1024 ** 2, textSpans: document.querySelectorAll('.textLayer span').length, pdfPages: document.querySelectorAll('.pdf-page').length, figures: document.querySelectorAll('.embedded-figure').length };
@@ -53,11 +55,11 @@ async function sample(stage) {
   samples.push(result); console.log(JSON.stringify(result));
 }
 try {
-  window = await app.firstWindow(); window.setDefaultTimeout(20000);
+  window = native?.window ?? await app.firstWindow(); window.setDefaultTimeout(20000);
   await window.setViewportSize({ width: 1480, height: 900 });
   window.on('pageerror', error => errors.push(error.message));
   await window.locator('.welcome').waitFor(); await sample('welcome');
-  await app.evaluate(({ dialog }, root) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] }); }, root);
+  if (app) await app.evaluate(({ dialog }, root) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] }); }, root);
   await window.getByRole('button', { name: '開く', exact: true }).click();
   await window.locator('.sidebar').waitFor();
   await window.getByRole('button', { name: '本文', exact: true }).click(); await sample('reader-top');
@@ -66,17 +68,22 @@ try {
   const response = await window.evaluate(async () => {
     const input = document.querySelector('textarea[aria-label="添削コメント"]');
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-    const typing = [], flipping = [];
-    for (let i = 0; i < 24; i++) {
+    const typing = [], flipping = [], warmup = [];
+    // setTimeout(0) is clamped/coalesced on Windows; use an unclamped next task.
+    const channel = new MessageChannel(); let next;
+    channel.port1.onmessage = () => next();
+    const nextTask = () => new Promise(resolve => { next = resolve; channel.port2.postMessage(null); });
+    for (let i = 0; i < 126; i++) {
       const start = performance.now();
       setter.call(input, `Memory profile draft ${i}`);
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise(resolve => setTimeout(resolve, 0));
-      typing.push(performance.now() - start);
+      await nextTask();
+      (i < 6 ? warmup : typing).push(performance.now() - start);
     }
+    channel.port1.close(); channel.port2.close();
     await new Promise(resolve => setTimeout(resolve, 400));
-    if (!localStorage.getItem('transplate.views').includes('Memory profile draft 23')) throw new Error('React input was not exercised');
-    for (let i = 0; i < 12; i++) {
+    if (!localStorage.getItem('transplate.views').includes('Memory profile draft 125')) throw new Error('React input was not exercised');
+    for (let i = 0; i < 60; i++) {
       const sentence = document.querySelector('[data-paragraph] [data-sentence="0"]');
       const before = sentence.getAttribute('data-flipped');
       const start = performance.now();
@@ -91,7 +98,7 @@ try {
       flipping.push(performance.now() - start);
     }
     const summarize = values => { const sorted = [...values].sort((a, b) => a - b); return { medianMs: sorted[Math.floor(sorted.length / 2)], p95Ms: sorted[Math.ceil(sorted.length * .95) - 1], samples: values }; };
-    return { typing: summarize(typing), flipping: summarize(flipping), mathNodes: document.querySelectorAll('.katex').length, domNodes: document.querySelectorAll('*').length };
+    return { timing: 'input to MessageChannel task (6 warmup, 120 samples); flip to DOM mutation (60 samples)', warmup, typing: summarize(typing), flipping: summarize(flipping), mathNodes: document.querySelectorAll('.katex').length, domNodes: document.querySelectorAll('*').length };
   });
   samples.push({ stage: 'response', ...response }); console.log(JSON.stringify({ stage: 'response', ...response }));
   if (!process.argv.includes('--response-only')) {
@@ -119,10 +126,10 @@ try {
   await sample('pdf-return-top');
   if (process.argv.includes('--assert-bounds')) {
     for (const row of samples.filter(row => row.stage.startsWith('pdf-'))) {
-      if (row.canvasCount > 6 || row.canvasMiB > 48 || row.workers > 1) throw new Error(`Unbounded PDF resources: ${JSON.stringify(row)}`);
+      if (row.canvasCount > 6 || row.canvasMiB > 48 || row.workers > (native ? 2 : 1)) throw new Error(`Unbounded PDF resources: ${JSON.stringify(row)}`);
     }
     for (const row of samples.filter(row => row.stage.startsWith('reader-'))) {
-      if (row.workers > 1) throw new Error(`PDF figures did not share a worker: ${row.workers}`);
+      if (row.workers > (native ? 2 : 1)) throw new Error(`PDF figures did not share a worker: ${row.workers}`);
     }
   }
   await window.getByRole('button', { name: '本文', exact: true }).click(); await sample('reader-after-pdf');
@@ -130,6 +137,6 @@ try {
   if (errors.length) throw new Error(errors.join('\n'));
 } finally {
   await mkdir(path.dirname(output), { recursive: true });
-  await writeFile(output, JSON.stringify({ version: await app.evaluate(({ app }) => app.getVersion()).catch(() => 'unknown'), workload: supplied ? 'local manuscript (path omitted)' : `synthetic ${pages} pages and 16 PDF figures`, samples, errors }, null, 2));
-  await app.close();
+  await writeFile(output, JSON.stringify({ runtime: native ? 'Tauri + WebView2' : 'Electron', version: native ? (await window.evaluate(() => window.transplate.updates())).version : await app.evaluate(({ app }) => app.getVersion()).catch(() => 'unknown'), workload: supplied ? 'local manuscript (path omitted)' : `synthetic ${pages} pages and 16 PDF figures`, samples, errors }, null, 2));
+  if (native) await native.close(); else await app.close();
 }

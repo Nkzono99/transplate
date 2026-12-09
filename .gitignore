@@ -1,6 +1,9 @@
 node_modules/
 dist/
 dist-electron/
+dist-tauri/
+src-tauri/target/
+src-tauri/gen/
 release/
 artifacts/
 .validation/

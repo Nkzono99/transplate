@@ -1,17 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
-import type { Language, Paragraph, Project, SelectionRequest, SelectionResult, SentenceMatch, RecentProject, UpdateState } from './shared/types';
+import type { Language, Paragraph, Project, SelectionRequest, SelectionResult, RecentProject, UpdateState } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import appIcon from './assets/app-icon.svg';
 import { TexContent } from './components/TexContent';
 import { SentenceText } from './components/SentenceText';
+import { ReaderBody, type SentenceFlips } from './components/ReaderBody';
+import { selectParagraph } from './shared/review-selection';
 import { alignSentences } from './shared/sentences';
 import { PreviewProvider } from './components/PreviewContext';
 const PdfViewer = lazy(() => import('./components/PdfViewer').then(module => ({ default: module.PdfViewer })));
 
 const api = window.transplate;
 const names = { ja: '日本語', en: 'English' };
-const noMatches: SentenceMatch[] = [];
 type Modal = 'clone' | 'git' | 'log' | null;
 type ProjectView = { language: Language; mode: 'pdf' | 'reader' | 'tex'; drafts: Record<string, string>; selection: SelectionResult | null; zoom: number; scroll: number };
 function restoredViews(): Map<string, ProjectView> {
@@ -27,7 +28,7 @@ export function App() {
   const [language, setLanguage] = useState<Language>('ja');
   const [mode, setMode] = useState<'pdf' | 'reader' | 'tex'>('pdf');
   const [selection, setSelection] = useState<SelectionResult | null>(null);
-  const [flips, setFlips] = useState<Record<string, { hash: string; targetHash: string; targetId: string; matches: SentenceMatch[] }>>({});
+  const [flips, setFlips] = useState<SentenceFlips>({});
   const [flipReset, setFlipReset] = useState(0);
   const [clickToFlip, setClickToFlip] = useState(() => (localStorage.getItem('transplate.clickToFlip') ?? localStorage.getItem('transpalate.clickToFlip')) === 'true');
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
@@ -156,7 +157,7 @@ export function App() {
     if (!api || busy) return;
     const id = ++sequence.current;
     try {
-      const result = await api.select(request);
+      const result = request.paragraphId && project ? selectParagraph(project, request) : await api.select(request);
       if (id !== sequence.current) return;
       setSelection(result); setSideTab('review'); setError('');
       if (request.interaction === 'flip' && request.paragraphId && result.target && result.sentences.length) {
@@ -174,16 +175,16 @@ export function App() {
       if (request.interaction === 'flip') window.getSelection()?.removeAllRanges();
       return result;
     } catch (err) { if (id === sequence.current) setError((err as Error).message); }
-  }, [busy]);
+  }, [busy, project]);
 
   const offerComment = useCallback((request: SelectionRequest, point: { x: number; y: number }) => {
     setCommentAction({ request: { ...request, interaction: undefined }, x: Math.min(window.innerWidth - 120, Math.max(10, point.x)), y: Math.min(window.innerHeight - 50, point.y + 7) });
   }, []);
-  async function beginComment(request: SelectionRequest) {
+  const beginComment = useCallback(async (request: SelectionRequest) => {
     setCommentAction(null);
     const result = await choose({ ...request, interaction: undefined });
     if (result) requestAnimationFrame(() => selectionInput.current?.focus());
-  }
+  }, [choose]);
   function onReaderSelect(event: React.MouseEvent<HTMLElement>) {
     const modifier = shifted.current || event.shiftKey;
     shifted.current = false;
@@ -246,7 +247,6 @@ export function App() {
 
   const paragraphs = doc?.paragraphs ?? [];
   const sections = [...new Set(paragraphs.map(p => p.section))];
-  const shown = paragraphs.filter(p => !filter || `${p.text} ${p.section}`.toLowerCase().includes(filter.toLowerCase()));
   const comments = project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [];
 
   return <PreviewProvider project={project} language={language} assetVersion={assetVersion}><div className={`app${shift ? ' is-shifting' : ''}`}>
@@ -297,7 +297,7 @@ export function App() {
               <article className={`paper ${mode === 'tex' ? 'source-paper' : ''}`} style={{ '--reader-scale': zoom } as React.CSSProperties}
                 onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect}>
                 <div className="paper-eyebrow">{language === 'ja' ? '日本語原稿' : 'ENGLISH MANUSCRIPT'}<span>{mode === 'tex' ? 'TEX SOURCE' : 'READING VIEW'}</span></div><h1>{project.title}</h1><div className="paper-rule" />
-                {shown.map((p, index) => <div key={p.id} className="paragraph-group">{(index === 0 || shown[index - 1].section !== p.section) && <h2>{p.section}</h2>}<div className={`paragraph ${selection?.source.id === p.id ? 'selected' : ''}`} id={p.id} data-paragraph={p.id}><button className="paragraph-action" title="反転せずに段落へコメント" aria-label={`段落 ${p.ordinal + 1} を添削`} onClick={() => void beginComment({ language, paragraphId: p.id, quote: p.text })}><Plus size={15} /></button>{mode === 'tex' ? <pre><SentenceText raw={p.raw} matches={flips[p.id]?.matches ?? noMatches} language={other} code /></pre> : <p><SentenceText raw={p.raw} matches={flips[p.id]?.matches ?? noMatches} language={other} /></p>}<span className="paragraph-comments">{project.comments.filter(c => c.file === p.file && c.line >= p.line - 8 && c.line <= p.endLine).length > 0 && <MessageSquare size={12} />}</span></div></div>)}
+                <ReaderBody paragraphs={paragraphs} comments={project.comments} filter={filter} language={language} code={mode === "tex"} selectedId={selection?.source.id} flips={flips} onComment={beginComment} />
                 <div className="paper-end">{language === 'ja' ? '原稿の終わり' : 'END OF MANUSCRIPT'}</div>
               </article>
             </>}

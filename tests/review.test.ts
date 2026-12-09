@@ -5,6 +5,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { ProjectService } from '../electron/project';
 import { findCounterpart, matchSelection, parseComments, stripComment } from '../electron/manuscript';
+import { selectParagraph } from '../src/shared/review-selection';
+import { splitSentences } from '../src/shared/sentences';
+
+test('reader selection agrees with native selection for every source sentence in both languages', async () => {
+  const { service, project } = await fixture();
+  for (const language of ['ja', 'en'] as const) for (const paragraph of project.documents[language].paragraphs) {
+    for (const sentence of splitSentences(paragraph.raw)) {
+      const request = { language, paragraphId: paragraph.id, quote: sentence.raw, sentenceIndices: [sentence.index], interaction: 'flip' as const };
+      assert.deepEqual(selectParagraph(project, request), await service.select(request));
+    }
+  }
+  const source = project.documents.ja.paragraphs[0];
+  assert.throws(() => selectParagraph(project, { language: 'en', paragraphId: source.id, quote: source.text }), /段落を選び直して/);
+  assert.throws(() => selectParagraph(project, { language: 'ja', paragraphId: source.id, quote: source.text, sentenceIndices: [-1] }), /文を選び直して/);
+});
 
 async function fixture(crlf = false) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'transplate-review-'));

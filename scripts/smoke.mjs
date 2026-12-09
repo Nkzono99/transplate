@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { launchTauri } from './tauri-session.mjs';
 
 const base = await mkdtemp(path.join(os.tmpdir(), 'transplate-desktop-'));
 const root = path.join(base, 'sample-paper');
@@ -65,20 +66,26 @@ git(['add', '.']); git(['commit', '-m', 'initial']);
 const env = { ...process.env, TRANSPLATE_PROJECT: root, TRANSPLATE_SMOKE: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
 const packaged = process.argv[2] === '--packaged' ? path.resolve(process.argv[3]) : undefined;
-const app = await electron.launch({ executablePath: packaged ?? electronPath, args: [...(packaged ? [] : ['.']), `--user-data-dir=${path.join(base, 'user-data')}`, '--disable-features=CalculateNativeWinOcclusion'], env, timeout: 30000 });
+const native = process.argv[2] === '--tauri' ? await launchTauri({ executable: process.argv[3], base, folders: [root, secondRoot] }) : null;
+const app = native ? null : await electron.launch({ executablePath: packaged ?? electronPath, args: [...(packaged ? [] : ['.']), `--user-data-dir=${path.join(base, 'user-data')}`, '--disable-features=CalculateNativeWinOcclusion'], env, timeout: 30000 });
 const errors = [];
 let window;
 async function screenshot(file) {
-  await window.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
-  const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString('base64'));
-  await writeFile(file, Buffer.from(png, 'base64'));
+  // capturePage requests a frame itself; hidden Electron windows can suspend rAF.
+  await window.evaluate(async () => { await document.fonts.ready; });
+  if (native) await window.screenshot({ path: file.replace('.png', '-tauri.png'), timeout: 10000 });
+  else {
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString('base64'));
+    await writeFile(file, Buffer.from(png, 'base64'));
+  }
 }
 try {
-  window = await app.firstWindow();
+  window = native?.window ?? await app.firstWindow();
   await window.setViewportSize({ width: 1480, height: 900 });
   window.setDefaultTimeout(15000);
   window.on('pageerror', error => errors.push(error.message));
   window.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  if (native) await window.getByRole('button', { name: '開く', exact: true }).click();
   await window.getByRole('heading', { name: 'Boundary conditions in particle simulations', exact: true }).first().waitFor();
   // Select Japanese with a real Shift-drag, then save a comment.
   await window.getByRole('button', { name: '本文', exact: true }).click();
@@ -121,6 +128,7 @@ try {
   await window.locator('.selection-comment-action').click();
   await window.getByLabel('添削コメント', { exact: true }).fill('反転せずに追加したコメント。');
   await window.getByRole('button', { name: 'コメントを追加', exact: true }).click();
+  await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === '');
   await window.waitForFunction(() => !document.querySelector('.busy-bar'));
   assert.equal(await window.locator('.sentence-flipped').count(), 0);
   await window.keyboard.down('Shift');
@@ -135,6 +143,7 @@ try {
   assert.ok(!(await window.locator('.source-quote p').innerText()).includes('We examine'));
   await window.getByLabel('添削コメント', { exact: true }).fill('境界条件を比較する目的を、冒頭で具体的に述べてください。');
   await window.getByRole('button', { name: 'コメントを追加', exact: true }).click();
+  await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === '');
   await window.getByRole('status').waitFor();
   const japanese = await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8');
   assert.ok(japanese.includes('%> 境界条件を比較する目的を'));
@@ -170,6 +179,7 @@ try {
   await window.getByLabel('添削コメント', { exact: true }).fill('State which boundary conditions are compared.');
   await screenshot('artifacts/review-en-pdf.png');
   await window.getByRole('button', { name: 'コメントを追加', exact: true }).click();
+  await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === '');
   await window.waitForFunction(() => !document.querySelector('.busy-bar'));
   const english = await readFile(path.join(root, 'manuscript/en/sections/abstract.tex'), 'utf8');
   assert.ok(english.includes('%> State which boundary conditions are compared.'));
@@ -213,7 +223,7 @@ try {
   // Project switching retains unsaved comments and the reader view independently.
   await window.getByLabel('添削コメント', { exact: true }).fill('First project draft, not saved.');
   const scroll = await window.locator('.document-scroll').evaluate(el => el.scrollTop);
-  await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, secondRoot);
+  if (app) await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, secondRoot);
   await window.getByRole('button', { name: '開く', exact: true }).click();
   await window.getByRole('heading', { name: 'Second manuscript project', exact: true }).first().waitFor();
   await window.getByRole('button', { name: '段落 1 を添削', exact: true }).first().click();
@@ -227,8 +237,10 @@ try {
   // Restarting/reloading restores drafts and preferences without enabling update networking.
   await window.getByRole('button', { name: '設定と更新', exact: true }).click();
   const settings = window.getByRole('dialog', { name: '設定と更新' });
-  await settings.getByRole('switch', { name: 'バックグラウンドで自動更新' }).click();
-  await window.waitForFunction(async () => (await window.transplate.updates()).background);
+  if (!native) {
+    await settings.getByRole('switch', { name: 'バックグラウンドで自動更新' }).click();
+    await window.waitForFunction(async () => (await window.transplate.updates()).background);
+  }
   assert.equal((await window.evaluate(() => window.transplate.updates())).phase, 'unsupported');
   await screenshot('artifacts/update-settings.png');
   await settings.getByRole('button', { name: '設定を閉じる' }).click();
@@ -236,7 +248,7 @@ try {
   await window.getByLabel('添削コメント', { exact: true }).fill('Draft written immediately before reload.');
   await window.reload();
   await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === 'Draft written immediately before reload.');
-  assert.equal((await window.evaluate(() => window.transplate.updates())).background, true);
+  assert.equal((await window.evaluate(() => window.transplate.updates())).background, !native);
   await window.setViewportSize({ width: 1020, height: 640 });
   assert.ok(await window.locator('.project-title').isVisible(), 'project title must survive a short display');
   await window.getByRole('button', { name: '設定と更新', exact: true }).click();
@@ -247,4 +259,4 @@ try {
 } catch (error) {
   if (window) console.error('Desktop state:', await window.evaluate(() => ({ viewport: [innerWidth, innerHeight] })), await window.locator('.error-banner').allTextContents(), await window.locator('.source-quote p').allTextContents(), 'PDF flips:', await window.locator('.pdf-sentence-flip').count(), errors);
   throw error;
-} finally { await app.close(); }
+} finally { if (native) await native.close(); else await app.close(); }

@@ -1,0 +1,62 @@
+import type { GitStatus } from '../shared/types';
+import { run, environment } from './platform';
+
+const gitEnv = () => ({ ...environment(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' });
+export const git = (root: string, args: string[]) => run('git', args, root, gitEnv());
+
+export async function status(root: string): Promise<GitStatus> {
+  try {
+    const output = await git(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
+    const records = output.split('\0');
+    const result: GitStatus = { available: true, branch: '', ahead: 0, behind: 0, files: [] };
+    for (let i = 0; i < records.length; i++) {
+      const record = records[i];
+      if (record.startsWith('# branch.head ')) result.branch = record.slice(14);
+      else if (record.startsWith('# branch.upstream ')) result.upstream = record.slice(18);
+      else if (record.startsWith('# branch.ab ')) { const m = /\+(\d+) -(\d+)/.exec(record); if (m) { result.ahead = +m[1]; result.behind = +m[2]; } }
+      else if (record.startsWith('1 ') || record.startsWith('2 ')) {
+        const count = record[0] === '1' ? 8 : 9;
+        const parts = record.split(' ');
+        result.files.push({ status: parts[1], path: parts.slice(count).join(' ') });
+        if (record[0] === '2') i++;
+      } else if (record.startsWith('? ')) result.files.push({ path: record.slice(2), status: '??' });
+      else if (record.startsWith('u ')) result.files.push({ path: record.split(' ').slice(10).join(' '), status: 'UU' });
+    }
+    try {
+      const remote = (await git(root, ['remote', 'get-url', 'origin'])).trim();
+      result.remote = remote.replace(/(https?:\/\/)[^/@]+@/i, '$1');
+    } catch { /* local repository */ }
+    return result;
+  } catch { return { available: false, branch: '', ahead: 0, behind: 0, files: [] }; }
+}
+
+export async function commit(root: string, message: string, files: string[]) {
+  if (!message.trim()) throw new Error('コミットメッセージを入力してください。');
+  if (message.length > 4000) throw new Error('コミットメッセージが長すぎます。');
+  const current = await status(root);
+  if (!current.available) throw new Error('Git リポジトリではありません。');
+  if (current.files.some(f => f.status.includes('U'))) throw new Error('Git の競合を解消してからコミットしてください。');
+  const changed = new Set(current.files.map(f => f.path));
+  const selected = [...new Set(files)];
+  if (!selected.length || selected.some(f => !changed.has(f))) throw new Error('変更ファイルを選び直してください。');
+  // Literal pathspecs prevent filenames from becoming Git pathspec expressions.
+  const paths = selected.map(f => `:(literal)${f}`);
+  await git(root, ['add', '--', ...paths]);
+  // --only leaves unrelated staged changes out of this commit.
+  return git(root, ['commit', '--only', '-m', message.trim(), '--', ...paths]);
+}
+
+export async function pull(root: string) {
+  const current = await status(root);
+  if (!current.available || !current.upstream) throw new Error('追跡先のある Git ブランチを開いてください。');
+  if (current.files.length) throw new Error('変更をコミットしてから Pull してください。');
+  return git(root, ['pull', '--ff-only']);
+}
+
+export async function push(root: string) {
+  const current = await status(root);
+  if (!current.available || !current.remote) throw new Error('origin リモートが設定されていません。');
+  if (!current.branch || current.branch === '(detached)') throw new Error('ブランチをチェックアウトしてください。');
+  if (current.upstream) return git(root, ['push']);
+  return git(root, ['push', '--set-upstream', 'origin', current.branch]);
+}

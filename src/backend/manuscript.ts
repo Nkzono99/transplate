@@ -1,0 +1,106 @@
+import { hash, readFile, realpath, path, decodeQuote } from './platform';
+export { hash } from './platform';
+import type { Language, Paragraph, ReviewComment } from '../shared/types';
+import { groupAt } from '../shared/tex';
+
+export const portable = (value: string) => value.replace(/\\/g, '/');
+
+import { stripComment, readable } from '../shared/manuscript-text';
+export { stripComment, readable, normalize } from '../shared/manuscript-text';
+export { matchSelection, findCounterpart } from '../shared/review-selection';
+
+export async function inside(root: string, relative: string): Promise<string> {
+  const absolute = path.resolve(root, relative);
+  const resolved = await realpath(absolute);
+  const rel = path.relative(await realpath(root), resolved);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('プロジェクト外のファイルは開けません。');
+  return resolved;
+}
+
+export function parseComments(content: string, file: string, language: Language): ReviewComment[] {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const comments: ReviewComment[] = [];
+  let metadata: { id: string; quote: string } | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const meta = /^\s*% (?:transplate|transpalate):comment (\S+) (\S*)\s*$/.exec(lines[i]);
+    if (meta) {
+      metadata = { id: meta[1], quote: decodeQuote(meta[2]) };
+      continue;
+    }
+    const prefix = stripComment(lines[i]);
+    const suffix = lines[i].slice(prefix.length);
+    if (suffix.startsWith('%>')) {
+      const first = i;
+      const body = [suffix.slice(2).trimStart()];
+      while (i + 1 < lines.length && /^\s*%>/.test(lines[i + 1])) body.push(lines[++i].replace(/^\s*%>\s?/, ''));
+      if (metadata && body[0].startsWith('[selection] ')) body.shift();
+      comments.push({ id: metadata?.id ?? `${file}:${first + 1}`, file, language, line: first + 1, body: body.join('\n'), quote: metadata?.quote ?? '', managed: !!metadata });
+      metadata = undefined;
+    } else metadata = undefined;
+  }
+  return comments;
+}
+
+export async function readManuscript(root: string, main: string, language: Language) {
+  const paragraphs: Paragraph[] = [];
+  const comments: ReviewComment[] = [];
+  const files = new Map<string, string>();
+  const workdir = path.dirname(main);
+  const active = new Set<string>();
+  const seen = new Set<string>();
+  let section = language === 'ja' ? '要旨' : 'Abstract';
+  async function visit(relative: string, isMain = false) {
+    const absolute = await inside(root, relative);
+    const file = portable(path.relative(root, absolute));
+    if (active.has(file)) throw new Error(`循環する \\input があります: ${file}`);
+    if (seen.has(file)) return;
+    active.add(file); seen.add(file);
+    const content = await readFile(absolute, 'utf8');
+    files.set(file, content);
+    comments.push(...parseComments(content, file, language));
+    const lines = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
+    let inDocument = !isMain;
+    let pending: { text: string; line: number }[] = [];
+    let ordinal = 0;
+    let marker: string | undefined;
+    function flush() {
+      if (!pending.length) return;
+      const raw = pending.map(l => l.text).join('\n');
+      const text = readable(raw);
+      if ((text && /[\p{L}\p{N}]/u.test(text)) || /\\includegraphics\b/.test(raw)) {
+        paragraphs.push({
+          id: `${language}:${file}:${ordinal}`, language, file,
+          key: portable(path.relative(workdir, file)), ordinal: ordinal++,
+          line: pending[0].line, endLine: pending.at(-1)!.line,
+          raw, text: text || '図', hash: hash(raw), section, marker,
+        });
+      }
+      pending = []; marker = undefined;
+    }
+    for (let i = 0; i < lines.length; i++) {
+      const source = lines[i];
+      const line = stripComment(source).trim();
+      if (!inDocument) { if (line.includes('\\begin{document}')) inDocument = true; continue; }
+      if (line.includes('\\end{document}')) { flush(); break; }
+      const pair = /^\s*%\s*(?:transplate|transpalate):pair\s+([\w.-]+)/.exec(source);
+      if (pair) { flush(); marker = pair[1]; continue; }
+      if (!line) { if (!source.trim() || source.trim() === '%') flush(); continue; }
+      const heading = /^\\(?:sub)*section\*?(?:\[[^\]]*\])?/.exec(line);
+      const title = heading && groupAt(line, heading[0].length);
+      if (title) { flush(); section = readable(title.value); continue; }
+      const input = /^\\(?:input|include)\{([^}]+)\}\s*$/.exec(line);
+      if (input) {
+        flush();
+        let child = input[1]; if (!path.extname(child)) child += '.tex';
+        await visit(path.join(workdir, child));
+        continue;
+      }
+      if (/^\\(?:begin|end)\{(?:abstract|document)\}/.test(line)) { flush(); continue; }
+      if (/^\\(?:maketitle|appendix|bibliographystyle|bibliography|setcounter|renewcommand|newcommand|def|let|usepackage|documentclass|date|author|title|input|shorttitle|shortauthors|ead|credit|affiliation|cormark|cortext|linenumbers|printcredits)\b/.test(line)) { flush(); continue; }
+      pending.push({ text: stripComment(source).trimEnd(), line: i + 1 });
+    }
+    flush(); active.delete(file);
+  }
+  await visit(main, true);
+  return { paragraphs, comments, files };
+}

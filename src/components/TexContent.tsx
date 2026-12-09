@@ -2,13 +2,13 @@ import katex from 'katex';
 import { Fragment, memo, useMemo } from 'react';
 import { texTokens, previewMathMacros } from '../shared/tex';
 import type { Language } from '../shared/types';
-import { usePreview } from './PreviewContext';
+import { useTypesetting } from './PreviewContext';
 import { Figure } from './Figure';
 
 export const TexContent = memo(function TexContent({ raw, language: specifiedLanguage }: { raw: string; language?: Language }) {
-  const { project, language: currentLanguage } = usePreview();
+  const { documents, language: currentLanguage } = useTypesetting();
   const language = specifiedLanguage ?? currentLanguage;
-  const context = project?.documents[language].tex;
+  const context = documents[language];
   const pieces = useMemo(() => texTokens(raw, context), [raw, context]);
   return <>{pieces.map((piece, index) => {
     if (piece.kind === 'text') return <Fragment key={index}>{piece.value}</Fragment>;
