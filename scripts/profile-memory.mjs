@@ -5,7 +5,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { launchTauri } from './tauri-session.mjs';
+import { randomBytes } from 'node:crypto';
 
 const option = name => { const index = process.argv.indexOf(name); return index < 0 ? undefined : process.argv[index + 1]; };
 const base = await mkdtemp(path.join(os.tmpdir(), 'transplate-memory-'));
@@ -13,6 +13,8 @@ const output = option('--output') ?? 'artifacts/memory.json';
 const supplied = option('--project');
 const root = supplied ? path.resolve(supplied) : path.join(base, 'paper');
 const pages = Number(option('--pages') ?? 40);
+const attachmentMiB = Number(option('--attachment-mib') ?? 0);
+if (supplied && attachmentMiB) throw new Error('Large PDF fixtures require a synthetic project');
 if (!supplied) {
   await cp('examples/demo-paper', root, { recursive: true });
   await mkdir(path.join(root, 'build/en'), { recursive: true });
@@ -23,6 +25,7 @@ if (!supplied) {
     page.drawText(`Memory benchmark page ${number}`, { x: 50, y: 775, font, size: 20 });
     for (let line = 0; line < 32; line++) page.drawText(`This is selectable manuscript text on line ${line + 1}.`, { x: 50, y: 730 - line * 19, font, size: 12 });
   }
+  if (attachmentMiB) await pdf.attach(randomBytes(Math.min(64, attachmentMiB) * 1024 * 1024), 'benchmark.bin', { mimeType: 'application/octet-stream', description: 'Read-range verification fixture' });
   await writeFile(path.join(root, 'build/en/main.pdf'), await pdf.save());
   const figure = await PDFDocument.create();
   const page = figure.addPage([800, 500]);
@@ -39,14 +42,13 @@ if (!supplied) {
 const env = { ...process.env, TRANSPLATE_SMOKE: '1' };
 delete env.ELECTRON_RUN_AS_NODE; delete env.TRANSPLATE_PROJECT; delete env.TRANSPLATE_DEV_URL;
 const packaged = option('--packaged');
-const native = option('--tauri') ? await launchTauri({ executable: option('--tauri'), base, folders: [root] }) : null;
-const app = native ? null : await electron.launch({ executablePath: packaged ? path.resolve(packaged) : electronPath, args: [...(packaged ? [] : [option('--app') ? path.resolve(option('--app')) : '.']), `--user-data-dir=${path.join(base, 'profile')}`, '--disable-features=CalculateNativeWinOcclusion'], env });
+const app = await electron.launch({ executablePath: packaged ? path.resolve(packaged) : electronPath, args: [...(packaged ? [] : [option('--app') ? path.resolve(option('--app')) : '.']), `--user-data-dir=${path.join(base, 'profile')}`, '--disable-features=CalculateNativeWinOcclusion'], env });
 const samples = []; const errors = [];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let window;
 async function sample(stage) {
   await sleep(2000);
-  const processes = native ? await native.metrics() : await app.evaluate(({ app }) => app.getAppMetrics().map(({ type, memory }) => ({ type, privateMiB: (memory.privateBytes ?? 0) / 1024, workingSetMiB: memory.workingSetSize / 1024 })));
+  const processes = await app.evaluate(({ app }) => app.getAppMetrics().map(({ type, memory }) => ({ type, privateMiB: (memory.privateBytes ?? 0) / 1024, workingSetMiB: memory.workingSetSize / 1024 })));
   const surfaces = await window.evaluate(() => {
     const canvases = [...document.querySelectorAll('canvas')];
     return { canvasCount: canvases.filter(canvas => canvas.width > 0 && canvas.height > 0).length, canvasMiB: canvases.reduce((bytes, canvas) => bytes + canvas.width * canvas.height * 4, 0) / 1024 ** 2, textSpans: document.querySelectorAll('.textLayer span').length, pdfPages: document.querySelectorAll('.pdf-page').length, figures: document.querySelectorAll('.embedded-figure').length };
@@ -55,14 +57,32 @@ async function sample(stage) {
   samples.push(result); console.log(JSON.stringify(result));
 }
 try {
-  window = native?.window ?? await app.firstWindow(); window.setDefaultTimeout(20000);
+  window = await app.firstWindow(); window.setDefaultTimeout(20000);
   await window.setViewportSize({ width: 1480, height: 900 });
   window.on('pageerror', error => errors.push(error.message));
   await window.locator('.welcome').waitFor(); await sample('welcome');
-  if (app) await app.evaluate(({ dialog }, root) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] }); }, root);
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Performance.enable');
+  await cdp.send('Network.enable');
+  const pdfRequests = new Set(); let rangeRequests = 0, receivedBytes = 0;
+  cdp.on('Network.requestWillBeSent', event => {
+    if (!event.request.url.startsWith('transplate-pdf:')) return;
+    pdfRequests.add(event.requestId);
+    if (Object.keys(event.request.headers).some(key => key.toLowerCase() === 'range')) rangeRequests++;
+  });
+  cdp.on('Network.dataReceived', event => { if (pdfRequests.has(event.requestId)) receivedBytes += event.dataLength; });
+  const metricsBefore = (await cdp.send('Performance.getMetrics')).metrics;
+  if (process.argv.includes('--cpu-profile')) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.start'); }
+  await app.evaluate(({ dialog }, root) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] }); }, root);
+  const openedAt = performance.now();
   await window.getByRole('button', { name: '開く', exact: true }).click();
   await window.locator('.sidebar').waitFor();
   await window.getByRole('button', { name: '本文', exact: true }).click(); await sample('reader-top');
+  const metricsAfter = (await cdp.send('Performance.getMetrics')).metrics;
+  const delta = name => metricsAfter.find(m => m.name === name).value - metricsBefore.find(m => m.name === name).value;
+  const loading = { stage: 'reader-load', interactionMs: performance.now() - openedAt - 2000, scriptMs: delta('ScriptDuration') * 1000, layoutMs: delta('LayoutDuration') * 1000, styleMs: delta('RecalcStyleDuration') * 1000 };
+  samples.push(loading); console.log(JSON.stringify(loading));
+  if (process.argv.includes('--cpu-profile')) { const { profile } = await cdp.send('Profiler.stop'); await mkdir(path.dirname(output), { recursive: true }); await writeFile(output.replace(/\.json$/, '.cpu.json'), JSON.stringify(profile)); }
   await window.locator('.paragraph-action').first().click();
   await window.getByLabel('添削コメント', { exact: true }).waitFor();
   const response = await window.evaluate(async () => {
@@ -124,12 +144,18 @@ try {
   await window.locator('.pdf-page').first().evaluate(element => element.scrollIntoView({ block: 'center' }));
   await window.waitForFunction(() => document.querySelector('.pdf-page .textLayer span'));
   await sample('pdf-return-top');
+  const transport = { stage: 'pdf-transport', requests: pdfRequests.size, rangeRequests, receivedMiB: receivedBytes / 1024 ** 2 };
+  samples.push(transport); console.log(JSON.stringify(transport));
+  if (attachmentMiB && process.argv.includes('--assert-bounds') && typeof await window.evaluate(language => window.transplate.pdf(language), language) === 'string') {
+    if (!rangeRequests) throw new Error('Large PDF was not loaded using ranges');
+    if (receivedBytes > attachmentMiB * 1024 ** 2 / 2) throw new Error('Unneeded PDF attachment was fetched');
+  }
   if (process.argv.includes('--assert-bounds')) {
     for (const row of samples.filter(row => row.stage.startsWith('pdf-'))) {
-      if (row.canvasCount > 6 || row.canvasMiB > 48 || row.workers > (native ? 2 : 1)) throw new Error(`Unbounded PDF resources: ${JSON.stringify(row)}`);
+      if (row.canvasCount > 6 || row.canvasMiB > 48 || row.workers > 1) throw new Error(`Unbounded PDF resources: ${JSON.stringify(row)}`);
     }
     for (const row of samples.filter(row => row.stage.startsWith('reader-'))) {
-      if (row.workers > (native ? 2 : 1)) throw new Error(`PDF figures did not share a worker: ${row.workers}`);
+      if (row.workers > 1) throw new Error(`PDF figures did not share a worker: ${row.workers}`);
     }
   }
   await window.getByRole('button', { name: '本文', exact: true }).click(); await sample('reader-after-pdf');
@@ -137,6 +163,6 @@ try {
   if (errors.length) throw new Error(errors.join('\n'));
 } finally {
   await mkdir(path.dirname(output), { recursive: true });
-  await writeFile(output, JSON.stringify({ runtime: native ? 'Tauri + WebView2' : 'Electron', version: native ? (await window.evaluate(() => window.transplate.updates())).version : await app.evaluate(({ app }) => app.getVersion()).catch(() => 'unknown'), workload: supplied ? 'local manuscript (path omitted)' : `synthetic ${pages} pages and 16 PDF figures`, samples, errors }, null, 2));
-  if (native) await native.close(); else await app.close();
+  await writeFile(output, JSON.stringify({ runtime: 'Electron', version: await app.evaluate(({ app }) => app.getVersion()).catch(() => 'unknown'), workload: supplied ? 'local manuscript (path omitted)' : `synthetic ${pages} pages, 16 PDF figures, ${attachmentMiB} MiB attachment`, samples, errors }, null, 2));
+  await app.close();
 }

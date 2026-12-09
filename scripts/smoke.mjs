@@ -6,7 +6,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { launchTauri } from './tauri-session.mjs';
 
 const base = await mkdtemp(path.join(os.tmpdir(), 'transplate-desktop-'));
 const root = path.join(base, 'sample-paper');
@@ -65,27 +64,23 @@ git(['init']); git(['config', 'user.name', 'Desktop test']); git(['config', 'use
 git(['add', '.']); git(['commit', '-m', 'initial']);
 const env = { ...process.env, TRANSPLATE_PROJECT: root, TRANSPLATE_SMOKE: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
+delete env.TRANSPLATE_DEV_URL;
 const packaged = process.argv[2] === '--packaged' ? path.resolve(process.argv[3]) : undefined;
-const native = process.argv[2] === '--tauri' ? await launchTauri({ executable: process.argv[3], base, folders: [root, secondRoot] }) : null;
-const app = native ? null : await electron.launch({ executablePath: packaged ?? electronPath, args: [...(packaged ? [] : ['.']), `--user-data-dir=${path.join(base, 'user-data')}`, '--disable-features=CalculateNativeWinOcclusion'], env, timeout: 30000 });
+const app = await electron.launch({ executablePath: packaged ?? electronPath, args: [...(packaged ? [] : ['.']), `--user-data-dir=${path.join(base, 'user-data')}`, '--disable-features=CalculateNativeWinOcclusion'], env, timeout: 30000 });
 const errors = [];
 let window;
 async function screenshot(file) {
   // capturePage requests a frame itself; hidden Electron windows can suspend rAF.
   await window.evaluate(async () => { await document.fonts.ready; });
-  if (native) await window.screenshot({ path: file.replace('.png', '-tauri.png'), timeout: 10000 });
-  else {
-    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString('base64'));
-    await writeFile(file, Buffer.from(png, 'base64'));
-  }
+  const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString('base64'));
+  await writeFile(file, Buffer.from(png, 'base64'));
 }
 try {
-  window = native?.window ?? await app.firstWindow();
+  window = await app.firstWindow();
   await window.setViewportSize({ width: 1480, height: 900 });
   window.setDefaultTimeout(15000);
   window.on('pageerror', error => errors.push(error.message));
   window.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  if (native) await window.getByRole('button', { name: '開く', exact: true }).click();
   await window.getByRole('heading', { name: 'Boundary conditions in particle simulations', exact: true }).first().waitFor();
   // Select Japanese with a real Shift-drag, then save a comment.
   await window.getByRole('button', { name: '本文', exact: true }).click();
@@ -219,11 +214,46 @@ try {
   assert.ok(await window.locator('.embedded-figure canvas').evaluate(canvas => canvas.width > 0 && canvas.height > 0));
   assert.equal(await window.locator('.figure-error').count(), 0);
   assert.equal(await window.locator('.document-area .document-toolbar,.document-area .reading-bar').count(), 0);
+  // Offscreen containment must preserve the original paragraph geometry and controls.
+  const originalScroll = await window.locator('.document-scroll').evaluate(el => el.scrollTop);
+  async function geometry() {
+    return window.evaluate(async () => {
+      const area = document.querySelector('.document-scroll');
+      const groups = [...document.querySelectorAll('.paragraph-group')];
+      const result = [];
+      for (let pass = 0; pass < 2; pass++) for (const group of groups) {
+        group.scrollIntoView({ behavior: 'instant', block: 'center' });
+        await new Promise(resolve => setTimeout(resolve, 20));
+        if (pass === 0) continue;
+        const paragraph = group.querySelector('.paragraph'), text = paragraph.querySelector('p,pre');
+        const rect = text.getBoundingClientRect(), button = paragraph.querySelector('.paragraph-action');
+        const action = button.getBoundingClientRect();
+        if (!button.contains(document.elementFromPoint(action.x + action.width / 2, action.y + action.height / 2))) throw new Error('Paragraph action is clipped');
+        result.push({ x: rect.x, y: rect.y + area.scrollTop, width: rect.width, height: rect.height });
+      }
+      return result;
+    });
+  }
+  const contained = await geometry();
+  const reference = await window.addStyleTag({ content: '.paragraph-group{content-visibility:visible!important;contain-intrinsic-block-size:none!important;margin:0!important}.paragraph-group>h2{margin-top:27px!important}.paragraph-group>.paragraph{margin-bottom:15px!important}' });
+  const uncontained = await geometry();
+  await reference.evaluate(node => node.remove());
+  assert.equal(contained.length, uncontained.length);
+  contained.forEach((rect, index) => {
+    for (const property of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(rect[property] - uncontained[index][property]) < .75, `Reader geometry changed: ${index} ${property}: ${rect[property]} / ${uncontained[index][property]}`);
+  });
+  await window.locator('.document-scroll').evaluate((el, top) => { el.scrollTop = top; }, originalScroll);
+  assert.equal(await layout.locator('[data-sentence="1"]').getAttribute('data-flipped'), 'true', 'Scrolling must retain the flipped sentence');
   await screenshot('artifacts/preview-figures.png');
   // Project switching retains unsaved comments and the reader view independently.
   await window.getByLabel('添削コメント', { exact: true }).fill('First project draft, not saved.');
-  const scroll = await window.locator('.document-scroll').evaluate(el => el.scrollTop);
-  if (app) await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, secondRoot);
+  const scrollAnchor = await window.evaluate(() => {
+    const area = document.querySelector('.document-scroll'), top = area.getBoundingClientRect().top;
+    const group = [...area.querySelectorAll('.paragraph-group')].find(group => group.getBoundingClientRect().bottom > top);
+    const paragraph = group.querySelector('[data-paragraph]');
+    return { id: paragraph.dataset.paragraph, offset: paragraph.getBoundingClientRect().top - top };
+  });
+  await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, secondRoot);
   await window.getByRole('button', { name: '開く', exact: true }).click();
   await window.getByRole('heading', { name: 'Second manuscript project', exact: true }).first().waitFor();
   await window.getByRole('button', { name: '段落 1 を添削', exact: true }).first().click();
@@ -231,16 +261,15 @@ try {
   await window.getByRole('button', { name: '論文プロジェクトを切り替え', exact: true }).click();
   await window.locator('.project-menu>button').filter({ hasText: 'Boundary conditions in particle simulations' }).click();
   await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === 'First project draft, not saved.');
-  assert.ok(Math.abs(await window.locator('.document-scroll').evaluate(el => el.scrollTop) - scroll) < 2);
+  const restoredOffset = await window.evaluate(anchor => document.getElementById(anchor.id).getBoundingClientRect().top - document.querySelector('.document-scroll').getBoundingClientRect().top, scrollAnchor);
+  assert.ok(Math.abs(restoredOffset - scrollAnchor.offset) < 2, `Reading position moved: ${scrollAnchor.offset} / ${restoredOffset}`);
   const recent = await window.evaluate(() => window.transplate.recent());
   assert.equal(recent.length, 2);
   // Restarting/reloading restores drafts and preferences without enabling update networking.
   await window.getByRole('button', { name: '設定と更新', exact: true }).click();
   const settings = window.getByRole('dialog', { name: '設定と更新' });
-  if (!native) {
-    await settings.getByRole('switch', { name: 'バックグラウンドで自動更新' }).click();
-    await window.waitForFunction(async () => (await window.transplate.updates()).background);
-  }
+  await settings.getByRole('switch', { name: 'バックグラウンドで自動更新' }).click();
+  await window.waitForFunction(async () => (await window.transplate.updates()).background);
   assert.equal((await window.evaluate(() => window.transplate.updates())).phase, 'unsupported');
   await screenshot('artifacts/update-settings.png');
   await settings.getByRole('button', { name: '設定を閉じる' }).click();
@@ -248,7 +277,7 @@ try {
   await window.getByLabel('添削コメント', { exact: true }).fill('Draft written immediately before reload.');
   await window.reload();
   await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === 'Draft written immediately before reload.');
-  assert.equal((await window.evaluate(() => window.transplate.updates())).background, !native);
+  assert.equal((await window.evaluate(() => window.transplate.updates())).background, true);
   await window.setViewportSize({ width: 1020, height: 640 });
   assert.ok(await window.locator('.project-title').isVisible(), 'project title must survive a short display');
   await window.getByRole('button', { name: '設定と更新', exact: true }).click();
@@ -259,4 +288,4 @@ try {
 } catch (error) {
   if (window) console.error('Desktop state:', await window.evaluate(() => ({ viewport: [innerWidth, innerHeight] })), await window.locator('.error-banner').allTextContents(), await window.locator('.source-quote p').allTextContents(), 'PDF flips:', await window.locator('.pdf-sentence-flip').count(), errors);
   throw error;
-} finally { if (native) await native.close(); else await app.close(); }
+} finally { await app.close(); }

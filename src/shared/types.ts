@@ -1,4 +1,5 @@
 export type Language = 'ja' | 'en';
+export type PdfSource = Uint8Array | string;
 export interface Paragraph {
   id: string;
   language: Language;
@@ -110,7 +111,7 @@ export interface DesktopAPI {
   open(): Promise<Project | null>;
   clone(url: string): Promise<Project | null>;
   refresh(): Promise<Project>;
-  pdf(language: Language): Promise<Uint8Array | null>;
+  pdf(language: Language): Promise<PdfSource | null>;
   figure(request: FigureRequest): Promise<FigureAsset>;
   select(request: SelectionRequest): Promise<SelectionResult>;
   comment(request: CommentRequest): Promise<Project>;

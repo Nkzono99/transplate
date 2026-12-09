@@ -36,7 +36,7 @@ npm ci
 npm run dev
 ```
 
-[性能計測と最適化](docs/performance.md) と、同じUIを使う [Tauri比較版](docs/tauri.md) も用意しています。通常の配布版は Electron です。
+Electron版に一本化しています。[性能計測と最適化](docs/performance.md) に計測条件と改善結果を記載しています。
 
 本番ビルドを起動する場合は `npm run build`、`npm start` の順で実行します。Windows で `npm run package` を実行すると、`release/` に NSIS インストーラー、差分更新用の blockmap、`latest.yml` を作ります。`npm run package:dir` は検証用の `release/win-unpacked/Transplate.exe` を作ります。配布物を Git にコミットする必要はありません。
 

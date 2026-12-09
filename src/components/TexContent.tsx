@@ -1,9 +1,15 @@
-import katex from 'katex';
 import { Fragment, memo, useMemo } from 'react';
-import { texTokens, previewMathMacros } from '../shared/tex';
+import { texTokens } from '../shared/tex';
+import { mathRenderer } from '../shared/math-render';
 import type { Language } from '../shared/types';
 import { useTypesetting } from './PreviewContext';
 import { Figure } from './Figure';
+
+const MathPiece = memo(function MathPiece({ value, display }: { value: string; display: boolean }) {
+  const expression = value.replace(/\\(?:textcolor|colorbox)\s*\{[^}]*\}/g, '');
+  const html = mathRenderer.render(expression, display);
+  return <span className={display ? 'display-math' : 'inline-math'} dangerouslySetInnerHTML={{ __html: html }} />;
+});
 
 export const TexContent = memo(function TexContent({ raw, language: specifiedLanguage }: { raw: string; language?: Language }) {
   const { documents, language: currentLanguage } = useTypesetting();
@@ -15,8 +21,6 @@ export const TexContent = memo(function TexContent({ raw, language: specifiedLan
     if (piece.kind === 'graphic') return <Figure key={index} path={piece.value} options={piece.options} language={language} />;
     if (piece.kind === 'sup') return <sup key={index}><TexContent raw={piece.value} language={language} /></sup>;
     if (piece.kind === 'sub') return <sub key={index}><TexContent raw={piece.value} language={language} /></sub>;
-    const expression = piece.value.replace(/\\(?:textcolor|colorbox)\s*\{[^}]*\}/g, '');
-    const html = katex.renderToString(expression, { macros: { ...previewMathMacros }, displayMode: piece.display, throwOnError: false, trust: false, strict: false, maxExpand: 1000, output: 'htmlAndMathml' });
-    return <span key={index} className={piece.display ? 'display-math' : 'inline-math'} dangerouslySetInnerHTML={{ __html: html }} />;
+    return <MathPiece key={index} value={piece.value} display={!!piece.display} />;
   })}</>;
 });

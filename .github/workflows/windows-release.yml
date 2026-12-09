@@ -27,7 +27,7 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
       - run: node scripts/smoke.mjs --packaged release/win-unpacked/Transplate.exe
       - name: Check bounded PDF resources and interaction timing
-        run: node scripts/profile-memory.mjs --packaged release/win-unpacked/Transplate.exe --pages 20 --assert-bounds --output artifacts/memory.json
+        run: node scripts/profile-memory.mjs --packaged release/win-unpacked/Transplate.exe --pages 20 --attachment-mib 16 --assert-bounds --output artifacts/memory.json
       - name: Build older baseline for a real installed upgrade
         run: node scripts/package.mjs
         env:

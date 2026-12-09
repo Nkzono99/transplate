@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
-import type { Language, Paragraph, Project, SelectionRequest, SelectionResult, RecentProject, UpdateState } from './shared/types';
+import type { Language, PdfSource, Paragraph, Project, SelectionRequest, SelectionResult, RecentProject, UpdateState } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import appIcon from './assets/app-icon.svg';
 import { TexContent } from './components/TexContent';
@@ -14,7 +14,8 @@ const PdfViewer = lazy(() => import('./components/PdfViewer').then(module => ({ 
 const api = window.transplate;
 const names = { ja: '日本語', en: 'English' };
 type Modal = 'clone' | 'git' | 'log' | null;
-type ProjectView = { language: Language; mode: 'pdf' | 'reader' | 'tex'; drafts: Record<string, string>; selection: SelectionResult | null; zoom: number; scroll: number };
+type ScrollAnchor = { id: string; offset: number };
+type ProjectView = { language: Language; mode: 'pdf' | 'reader' | 'tex'; drafts: Record<string, string>; selection: SelectionResult | null; zoom: number; scroll: number; anchor?: ScrollAnchor };
 function restoredViews(): Map<string, ProjectView> {
   try {
     const entries = JSON.parse(localStorage.getItem('transplate.views') ?? '[]');
@@ -39,7 +40,7 @@ export function App() {
   const views = useRef<Map<string, ProjectView>>(null!);
   if (!views.current) views.current = restoredViews();
   const currentView = useRef<{ root: string; language: Language; mode: 'pdf' | 'reader' | 'tex'; drafts: Record<string,string>; selection: SelectionResult | null; zoom: number } | null>(null);
-  const scrollToRestore = useRef<number | null>(null);
+  const scrollToRestore = useRef<{ top: number; anchor?: ScrollAnchor } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -47,7 +48,7 @@ export function App() {
   const [modal, setModal] = useState<Modal>(null);
   const [cloneURL, setCloneURL] = useState('');
   const [log, setLog] = useState('');
-  const [pdf, setPdf] = useState<Uint8Array | null>(null);
+  const [pdf, setPdf] = useState<PdfSource | null>(null);
   const [zoom, setZoom] = useState(1.05);
   const [filter, setFilter] = useState('');
   const [commentFilter, setCommentFilter] = useState<'all' | Language>('all');
@@ -66,7 +67,16 @@ export function App() {
   currentView.current = project ? { root: project.root, language, mode, drafts, selection, zoom } : null;
   function rememberView(persist = true) {
     const view = currentView.current;
-    if (view) { views.current.delete(view.root); views.current.set(view.root, { ...view, selection: view.selection ? { ...view.selection, candidates: [] } : null, scroll: document.querySelector('.document-scroll')?.scrollTop ?? 0 }); }
+    const area = document.querySelector('.document-scroll');
+    let anchor: ScrollAnchor | undefined;
+    if (area && view) {
+      const top = area.getBoundingClientRect().top;
+      // Read group boxes only; inspecting offscreen text would force its layout.
+      const group = [...area.querySelectorAll('.paragraph-group')].find(group => group.getBoundingClientRect().bottom > top);
+      const paragraph = group?.querySelector<HTMLElement>('[data-paragraph]');
+      if (paragraph) anchor = { id: paragraph.dataset.paragraph!, offset: paragraph.getBoundingClientRect().top - top };
+    }
+    if (view) { views.current.delete(view.root); views.current.set(view.root, { ...view, selection: view.selection ? { ...view.selection, candidates: [] } : null, scroll: area?.scrollTop ?? 0, anchor }); }
     // Synchronous persistence also runs before Electron closes windows for an update.
     if (persist) localStorage.setItem('transplate.views', JSON.stringify([...views.current].slice(-20)));
   }
@@ -78,7 +88,7 @@ export function App() {
     const source = view?.selection && next.documents[view.language].paragraphs.find(p => p.id === view.selection!.source.id && p.hash === view.selection!.source.hash);
     const target = view?.selection?.target && next.documents[view.language === 'ja' ? 'en' : 'ja'].paragraphs.find(p => p.id === view.selection!.target!.id && p.hash === view.selection!.target!.hash);
     setSelection(source && view?.selection ? { ...view.selection, source, target, candidates: next.documents[view.language === 'ja' ? 'en' : 'ja'].paragraphs, sentences: target ? view.selection.sentences : [], match: target ? view.selection.match : 'none' } : null);
-    setProjectPicker(false); setCommentAction(null); setModal(null); scrollToRestore.current = view?.scroll ?? 0;
+    setProjectPicker(false); setCommentAction(null); setModal(null); scrollToRestore.current = { top: view?.scroll ?? 0, anchor: view?.anchor };
   }
   async function openProject() {
     if (!api || busy) return; rememberView(); ++sequence.current;
@@ -131,14 +141,21 @@ export function App() {
     let canceled = false; setPdf(null);
     if (api && mode === 'pdf' && doc?.pdf) api.pdf(language).then(data => { if (!canceled) setPdf(data); }).catch(err => { if (!canceled) setError(err.message); });
     return () => { canceled = true; };
-  }, [project?.root, language, doc?.pdfTime, mode]);
+  }, [project?.root, language, doc?.pdfTime, mode, assetVersion]);
 
   useEffect(() => { localStorage.setItem('transplate.clickToFlip', String(clickToFlip)); }, [clickToFlip]);
   useEffect(() => { if (api) api.recent().then(setRecentProjects).catch(() => {}); }, [project?.root]);
   useEffect(() => {
     if (scrollToRestore.current === null) return;
     const scroll = scrollToRestore.current; scrollToRestore.current = null;
-    requestAnimationFrame(() => { const area = document.querySelector('.document-scroll'); if (area) area.scrollTop = scroll; });
+    requestAnimationFrame(() => {
+      const area = document.querySelector('.document-scroll'); if (!area) return;
+      const target = scroll.anchor && document.getElementById(scroll.anchor.id);
+      if (target && scroll.anchor) {
+        target.scrollIntoView({ block: 'start', behavior: 'instant' });
+        area.scrollTop += target.getBoundingClientRect().top - area.getBoundingClientRect().top - scroll.anchor.offset;
+      } else area.scrollTop = scroll.top;
+    });
   }, [project?.root]);
   useEffect(() => {
     const close = (event: PointerEvent) => {

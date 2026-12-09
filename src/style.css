@@ -33,6 +33,13 @@
 .review-tabs button.active{color:var(--theme-purple);border-bottom-color:var(--theme-purple)}
 .brand-period,.translation-heading>span:first-child{color:var(--theme-purple)}
 .paragraph.selected{border-color:var(--theme-accent);background:color-mix(in srgb,var(--theme-selection) 35%,transparent)}
+
+/* Keep DOM text searchable, while deferring layout/paint outside the viewport.
+   Preserve the original collapsed margins and the annotation controls' overflow. */
+.paragraph-group{content-visibility:auto;contain-intrinsic-block-size:auto 250px;overflow-clip-margin:48px;margin-bottom:15px}
+.paragraph-group:has(>h2){margin-top:27px}
+.paragraph-group>h2{margin-top:0}
+.paragraph-group>.paragraph{margin-bottom:0}
 .source-quote{border-left-color:var(--theme-accent);background:var(--theme-selection)}
 .sentence-flipped,.pdf-sentence-flip{background:var(--theme-translation-bg);color:var(--theme-fg)}
 .sentence-language{color:var(--theme-secondary);border-color:var(--theme-translation-border)}

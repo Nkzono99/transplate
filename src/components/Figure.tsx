@@ -63,7 +63,7 @@ export const Figure = memo(function Figure({ path, options, language }: { path: 
     assets.get(key, () => window.transplate!.figure({ root: project.root, language, path })).then(value => {
       if (canceled) return;
       setAsset(value);
-      if (value.mime !== 'application/pdf') { objectURL = URL.createObjectURL(new Blob([new Uint8Array(value.data).buffer], { type: value.mime })); setURL(objectURL); }
+      if (value.mime !== 'application/pdf') { objectURL = URL.createObjectURL(new Blob([new Uint8Array(value.data.buffer as ArrayBuffer, value.data.byteOffset, value.data.byteLength)], { type: value.mime })); setURL(objectURL); }
     }).catch(error => { if (!canceled) setError(error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')); });
     return () => { canceled = true; if (objectURL) URL.revokeObjectURL(objectURL); };
   }, [near, project?.root, language, path, assets]);

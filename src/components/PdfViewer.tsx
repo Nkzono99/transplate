@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { TextLayer, type PDFDocumentProxy, type PDFPageProxy, type RenderTask } from 'pdfjs-dist';
 import { loadPdf } from './pdf-runtime';
 import { useNearViewport } from './use-near-viewport';
-import type { SelectionRequest, SelectionResult, Language, SentenceMatch } from '../shared/types';
+import type { SelectionRequest, SelectionResult, Language, SentenceMatch, PdfSource } from '../shared/types';
 import { TexContent } from './TexContent';
 import { pickPdfSentence, type TextBox } from './pdf-selection';
 import './pdf-text-layer.css';
@@ -94,13 +94,13 @@ const Page = memo(function Page({ document, number, scale, initialSize, language
   </div>;
 });
 
-export const PdfViewer = memo(function PdfViewer({ data, language, scale, resetKey, clickToFlip, onComment, onSelect, onError }: { data: Uint8Array; language: Language; scale: number; resetKey: number; clickToFlip: boolean; onComment: Comment; onSelect: Select; onError: (error: string) => void }) {
+export const PdfViewer = memo(function PdfViewer({ data, language, scale, resetKey, clickToFlip, onComment, onSelect, onError }: { data: PdfSource; language: Language; scale: number; resetKey: number; clickToFlip: boolean; onComment: Comment; onSelect: Select; onError: (error: string) => void }) {
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null);
   const [initialSize, setInitialSize] = useState({ width: 595, height: 842 });
   useEffect(() => {
     setDocument(null);
     let disposed = false;
-    const task = loadPdf(data);
+    const task = loadPdf(data, error => { if (!disposed) onError(error.message); });
     task.promise.then(async document => {
       const first = await document.getPage(1);
       if (disposed) return;

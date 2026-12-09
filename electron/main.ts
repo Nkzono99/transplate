@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { readFile, writeFile, stat, rename } from 'node:fs/promises';
@@ -8,9 +8,13 @@ import { git } from './git';
 import { LazyUpdater } from './lazy-updater';
 import { UpdateController } from './update-controller';
 import type { RecentProject } from '../src/shared/types';
+import { PdfSources } from './pdf-source';
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'transplate-pdf', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const service = new ProjectService();
+const pdfSources = new PdfSources();
 let window: BrowserWindow;
 let updates: UpdateController;
 const dev = process.env.TRANSPLATE_DEV_URL;
@@ -50,6 +54,7 @@ const primaryInstance = !app.isPackaged || process.env.TRANSPLATE_SMOKE === '1' 
 if (!primaryInstance) app.quit();
 app.on('second-instance', () => { if (window) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
 if (primaryInstance) app.whenReady().then(async () => {
+  protocol.handle('transplate-pdf', request => pdfSources.respond(request));
   if (process.platform === 'win32') app.setAppUserModelId('io.transplate.desktop');
   const preferences = path.join(app.getPath('userData'), 'updates.json');
   const background = await readFile(preferences, 'utf8').then(text => JSON.parse(text).background === true, () => false).catch(() => false);
@@ -109,7 +114,10 @@ if (primaryInstance) app.whenReady().then(async () => {
     return open(destination);
   }, true);
   handle('project:refresh', () => service.refresh(), true);
-  handle('project:pdf', language => service.pdf(language));
+  handle('project:pdf', async language => {
+    const file = await service.pdfFile(language);
+    return file ? pdfSources.add(service.root, path.relative(service.root, file)) : null;
+  });
   handle('project:figure', request => service.figure(request));
   handle('review:select', request => service.select(request));
   handle('review:comment', request => service.comment(request), true);

@@ -8,7 +8,7 @@ import { findCounterpart, matchSelection, parseComments, stripComment } from '..
 import { selectParagraph } from '../src/shared/review-selection';
 import { splitSentences } from '../src/shared/sentences';
 
-test('reader selection agrees with native selection for every source sentence in both languages', async () => {
+test('reader selection agrees with main-process selection for every source sentence in both languages', async () => {
   const { service, project } = await fixture();
   for (const language of ['ja', 'en'] as const) for (const paragraph of project.documents[language].paragraphs) {
     for (const sentence of splitSentences(paragraph.raw)) {
