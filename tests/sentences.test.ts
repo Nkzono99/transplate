@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { splitSentences, alignSentences } from '../src/shared/sentences';
 import { ProjectService } from '../electron/project';
+import { selectParagraph } from '../src/shared/review-selection';
 
 test('Japanese and English prose splits by sentence, retaining TeX math, decimals and abbreviations', () => {
   const raw = 'Fig. 2 shows $x=2.5$ and \\textit{a value}. We follow Smith et al. and use Eq.~(1). This is last.';
@@ -57,4 +58,25 @@ test('flipping a Japanese sentence returns just its English counterpart and save
   assert.deepEqual(reverse.sentences[0].sourceIndices, [1]);
   assert.match(reverse.sentences[0].targetRaw, /^計算領域を広げる/);
   await assert.rejects(service.select({ language: 'ja', paragraphId: source.id, quote: '', sentenceIndices: [99], interaction: 'flip' }), /選び直し/);
+});
+
+test('repeated sentence selection reflects changed source, target and confirmed alignment', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'transplate-selection-'));
+  await cp('examples/demo-paper', root, { recursive: true });
+  const project = await new ProjectService().open(root);
+  const source = project.documents.ja.paragraphs[0];
+  const request = { language: 'ja' as const, paragraphId: source.id, quote: '', sentenceIndices: [0], interaction: 'flip' as const };
+  const first = selectParagraph(project, request);
+  assert.ok(first.target);
+  assert.equal(selectParagraph(project, request).sentences[0].targetRaw, first.sentences[0].targetRaw);
+  first.target.raw = 'Updated target sentence.';
+  assert.equal(selectParagraph(project, request).sentences[0].targetRaw, 'Updated target sentence.');
+  source.raw = '更新後の日本語。';
+  assert.equal(selectParagraph(project, request).quote, '更新後の日本語。');
+  const alternative = project.documents.en.paragraphs[1];
+  project.alignments = [{ source: source.id, sourceHash: source.hash, target: alternative.id, targetHash: alternative.hash }];
+  const changed = selectParagraph(project, request);
+  assert.equal(changed.target?.id, alternative.id);
+  assert.equal(changed.match, 'confirmed');
+  assert.equal(changed.sentences.map(pair => pair.targetRaw).join(' ').replace(/\s+/g, ' '), alternative.raw.replace(/\s+/g, ' '));
 });

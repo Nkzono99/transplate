@@ -1,6 +1,15 @@
-import type { Alignment, Paragraph, Project, SelectionRequest, SelectionResult } from './types';
+import type { Alignment, Paragraph, Project, SelectionRequest, SelectionResult, SentenceMatch } from './types';
 import { normalize, readable } from './manuscript-text';
-import { alignSentences, splitSentences } from './sentences';
+import { alignSentences, splitSentences, type Sentence } from './sentences';
+
+type SentenceData = { raw: string; sentences: Sentence[]; normalized?: string[]; target?: Paragraph; targetRaw?: string; pairs?: SentenceMatch[] };
+const sentenceData = new WeakMap<Paragraph, SentenceData>();
+const paragraphIndexes = new WeakMap<Project, Map<string, Paragraph>>();
+function dataFor(source: Paragraph) {
+  let cached = sentenceData.get(source);
+  if (!cached || cached.raw !== source.raw) { cached = { raw: source.raw, sentences: splitSentences(source.raw) }; sentenceData.set(source, cached); }
+  return cached;
+}
 
 export function matchSelection(paragraphs: Paragraph[], quote: string, candidates?: Set<string>): Paragraph {
   const needle = normalize(quote);
@@ -37,11 +46,12 @@ export function findCounterpart(source: Paragraph, other: Paragraph[], alignment
 
 export function resolveSelection(source: Paragraph, other: Paragraph[], alignments: Alignment[], request: SelectionRequest, location: SelectionResult['location'] = 'paragraph'): SelectionResult {
     const counterpart = findCounterpart(source, other, alignments);
-    const sourceSentences = splitSentences(source.raw);
+    const cached = dataFor(source);
+    const sourceSentences = cached.sentences;
     let indices = request.sentenceIndices;
     if (indices && (!indices.length || indices.some(i => !Number.isInteger(i) || i < 0 || i >= sourceSentences.length))) throw new Error('文を選び直してください。');
     if (!indices) {
-      const text = sourceSentences.map(s => normalize(readable(s.raw)));
+      const text = cached.normalized ??= sourceSentences.map(s => normalize(readable(s.raw)));
       const needle = normalize(request.quote);
       const start = needle ? text.join('').indexOf(needle) : -1;
       let offset = 0;
@@ -50,7 +60,11 @@ export function resolveSelection(source: Paragraph, other: Paragraph[], alignmen
         offset += value.length; return included ? [i] : [];
       });
     }
-    const sentences = counterpart.target ? alignSentences(source.raw, counterpart.target.raw).filter(pair => pair.sourceIndices.some(i => indices!.includes(i))) : [];
+    if (counterpart.target && (cached.target !== counterpart.target || cached.targetRaw !== counterpart.target.raw)) {
+      cached.target = counterpart.target; cached.targetRaw = counterpart.target.raw;
+      cached.pairs = alignSentences(source.raw, counterpart.target.raw);
+    }
+    const sentences = counterpart.target ? cached.pairs!.filter(pair => pair.sourceIndices.some(i => indices!.includes(i))) : [];
     if (request.interaction === 'flip' && counterpart.target && !sentences.length) throw new Error('選択した文を特定できません。本文ビューで文をクリックしてください。');
     const selectedSource = sourceSentences.filter(sentence => indices!.includes(sentence.index)).map(sentence => readable(sentence.raw)).join(' ');
     const quote = request.interaction === 'flip' && sentences.length ? sentences.map(pair => readable(pair.sourceRaw)).join(' ') : request.sentenceIndices && !normalize(source.text).includes(normalize(request.quote)) ? selectedSource : request.quote;
@@ -58,7 +72,9 @@ export function resolveSelection(source: Paragraph, other: Paragraph[], alignmen
 }
 
 export function selectParagraph(project: Project, request: SelectionRequest): SelectionResult {
-  const source = project.documents[request.language].paragraphs.find(p => p.id === request.paragraphId);
-  if (!source) throw new Error('段落を選び直してください。');
+  let index = paragraphIndexes.get(project);
+  if (!index) { index = new Map([...project.documents.ja.paragraphs, ...project.documents.en.paragraphs].map(p => [p.id, p])); paragraphIndexes.set(project, index); }
+  const source = request.paragraphId ? index.get(request.paragraphId) : undefined;
+  if (!source || source.language !== request.language) throw new Error('段落を選び直してください。');
   return resolveSelection(source, project.documents[request.language === 'ja' ? 'en' : 'ja'].paragraphs, project.alignments, request);
 }

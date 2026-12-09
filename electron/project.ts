@@ -68,7 +68,7 @@ export class ProjectService {
         const times = await Promise.all([...new Set([...manuscript.files.keys(), ...tex.files.keys()])].map(async f => (await stat(await inside(this.root, f))).mtimeMs));
         stale = times.some(t => t > pdfTime!);
       }
-      documents[language] = { main, pdf, pdfTime, stale, paragraphs: manuscript.paragraphs, tex: tex.context };
+      documents[language] = { main, pdf, pdfTime, stale, paragraphs: manuscript.paragraphs, headings: manuscript.headings, tex: tex.context };
     }
     let alignments: Alignment[] = [];
     for (const file of ['.transplate/alignment.json', '.transpalate/alignment.json']) {

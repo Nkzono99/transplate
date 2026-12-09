@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-import type { Language, Paragraph, ReviewComment } from '../src/shared/types';
+import type { Language, Paragraph, ReviewComment, ManuscriptHeading } from '../src/shared/types';
 import { groupAt } from '../src/shared/tex';
+import { HeadingNumbering } from './heading-numbering';
 
 export const portable = (value: string) => value.replace(/\\/g, '/');
 
@@ -47,6 +48,10 @@ export async function readManuscript(root: string, main: string, language: Langu
   const paragraphs: Paragraph[] = [];
   const comments: ReviewComment[] = [];
   const files = new Map<string, string>();
+  const headings: ManuscriptHeading[] = [];
+  const pendingHeadings: ManuscriptHeading[] = [];
+  let currentHeading: ManuscriptHeading | undefined;
+  let numbering: HeadingNumbering;
   const workdir = path.dirname(main);
   const active = new Set<string>();
   const seen = new Set<string>();
@@ -58,6 +63,7 @@ export async function readManuscript(root: string, main: string, language: Langu
     if (seen.has(file)) return;
     active.add(file); seen.add(file);
     const content = await readFile(absolute, 'utf8');
+    if (isMain) numbering = new HeadingNumbering(content);
     files.set(file, content);
     comments.push(...parseComments(content, file, language));
     const lines = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
@@ -70,11 +76,18 @@ export async function readManuscript(root: string, main: string, language: Langu
       const raw = pending.map(l => l.text).join('\n');
       const text = readable(raw);
       if ((text && /[\p{L}\p{N}]/u.test(text)) || /\\includegraphics\b/.test(raw)) {
+        const id = `${language}:${file}:${ordinal}`;
+        if (!currentHeading) {
+          currentHeading = { id: `${language}:heading:0`, title: section, level: 0, kind: 'abstract' };
+          headings.push(currentHeading); pendingHeadings.push(currentHeading);
+        }
+        for (const heading of pendingHeadings) heading.paragraphId = id;
+        pendingHeadings.length = 0;
         paragraphs.push({
-          id: `${language}:${file}:${ordinal}`, language, file,
+          id, language, file,
           key: portable(path.relative(workdir, file)), ordinal: ordinal++,
           line: pending[0].line, endLine: pending.at(-1)!.line,
-          raw, text: text || '図', hash: hash(raw), section, marker,
+          raw, text: text || '図', hash: hash(raw), section, headingId: currentHeading.id, marker,
         });
       }
       pending = []; marker = undefined;
@@ -82,14 +95,24 @@ export async function readManuscript(root: string, main: string, language: Langu
     for (let i = 0; i < lines.length; i++) {
       const source = lines[i];
       const line = stripComment(source).trim();
-      if (!inDocument) { if (line.includes('\\begin{document}')) inDocument = true; continue; }
+      if (!inDocument) { numbering.control(line); if (line.includes('\\begin{document}')) inDocument = true; continue; }
       if (line.includes('\\end{document}')) { flush(); break; }
       const pair = /^\s*%\s*(?:transplate|transpalate):pair\s+([\w.-]+)/.exec(source);
       if (pair) { flush(); marker = pair[1]; continue; }
       if (!line) { if (!source.trim() || source.trim() === '%') flush(); continue; }
-      const heading = /^\\(?:sub)*section\*?(?:\[[^\]]*\])?/.exec(line);
-      const title = heading && groupAt(line, heading[0].length);
-      if (title) { flush(); section = readable(title.value); continue; }
+      if (numbering.control(line)) { flush(); continue; }
+      const heading = /^\\(chapter|section|subsection|subsubsection|paragraph|subparagraph)(\*)?\s*(?:\[[^\]]*\]\s*)?/.exec(line);
+      let headingText = line, headingEnd = i;
+      let title = heading && groupAt(headingText, heading[0].length);
+      while (heading && !title && headingEnd + 1 < lines.length && headingEnd - i < 100 && headingText.length < 20000) {
+        headingText += `\n${stripComment(lines[++headingEnd])}`;
+        title = groupAt(headingText, heading[0].length);
+      }
+      if (title && heading) {
+        flush(); section = readable(title.value);
+        currentHeading = { id: `${language}:heading:${headings.length}`, title: section, kind: heading[1], ...numbering.next(heading[1], !!heading[2]) };
+        headings.push(currentHeading); pendingHeadings.push(currentHeading); i = headingEnd; continue;
+      }
       const input = /^\\(?:input|include)\{([^}]+)\}\s*$/.exec(line);
       if (input) {
         flush();
@@ -104,5 +127,5 @@ export async function readManuscript(root: string, main: string, language: Langu
     flush(); active.delete(file);
   }
   await visit(main, true);
-  return { paragraphs, comments, files };
+  return { paragraphs, comments, files, headings };
 }

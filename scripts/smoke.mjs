@@ -28,6 +28,16 @@ y$ and \ensuremath{\alpha^2} are rendered.
 \end{figure}
 
 \includegraphics[width=0.4\linewidth]{preview-image.svg}
+
+\subsection{Nested preview}
+Nested section text.
+
+\section*{Unnumbered preview}
+Unnumbered section text.
+
+\appendix
+\section{Appendix preview}
+Appendix section text.
 `;
 const previewTarget = previewSource.replace('The deliberately long original sentence occupies several lines of the paragraph so that a shorter translation should preserve the entire original footprint and every following character should keep its original position.', 'Short.');
 await writeFile(path.join(root, 'manuscript/sections/preview-checks.tex'), previewSource);
@@ -84,6 +94,17 @@ try {
   await window.getByRole('heading', { name: 'Boundary conditions in particle simulations', exact: true }).first().waitFor();
   // Select Japanese with a real Shift-drag, then save a comment.
   await window.getByRole('button', { name: '本文', exact: true }).click();
+  const headingTexts = await window.locator('.paper h2').allTextContents();
+  assert.ok(headingTexts.includes('1 はじめに'));
+  assert.ok(headingTexts.includes('3.1 Nested preview'));
+  assert.ok(headingTexts.includes('Unnumbered preview'));
+  assert.ok(headingTexts.includes('A Appendix preview'));
+  assert.match(await window.locator('.outline').innerText(), /3\.1\s*Nested preview/);
+  await window.getByPlaceholder('本文を検索').fill('3.1');
+  await window.waitForFunction(() => document.querySelectorAll('[data-paragraph]').length === 1);
+  assert.match(await window.locator('[data-paragraph]').innerText(), /Nested section text/);
+  await window.getByPlaceholder('本文を検索').fill('');
+  await window.waitForFunction(() => document.querySelectorAll('[data-paragraph]').length > 6);
   const sentence = index => window.locator('[data-paragraph]').first().locator(`[data-sentence="${index}"]`);
   await sentence(0).click({ modifiers: ['Shift'] });
   await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-flipped') === 'true');
@@ -121,6 +142,7 @@ try {
   await window.locator('.selection-comment-action').waitFor();
   assert.equal(await window.locator('.sentence-flipped').count(), 0);
   await window.locator('.selection-comment-action').click();
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
   await window.getByLabel('添削コメント', { exact: true }).fill('反転せずに追加したコメント。');
   await window.getByRole('button', { name: 'コメントを追加', exact: true }).click();
   await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === '');
@@ -247,6 +269,19 @@ try {
   await screenshot('artifacts/preview-figures.png');
   // Project switching retains unsaved comments and the reader view independently.
   await window.getByLabel('添削コメント', { exact: true }).fill('First project draft, not saved.');
+  // Even on a short display with long context, writing controls stay in place.
+  await window.setViewportSize({ width: 1020, height: 640 });
+  const composerBefore = await window.getByLabel('添削コメント', { exact: true }).boundingBox();
+  await window.locator('.review-context').evaluate(context => {
+    const extra = document.createElement('div'); extra.dataset.testLongContext = 'true'; extra.style.height = '1600px'; extra.textContent = 'Long source and translation context'; context.append(extra); context.scrollTop = context.scrollHeight;
+  });
+  const composerAfter = await window.getByLabel('添削コメント', { exact: true }).boundingBox();
+  assert.ok(Math.abs(composerBefore.y - composerAfter.y) < 1, 'Context scrolling moved the composer');
+  assert.ok(composerAfter.y >= 0 && composerAfter.y + composerAfter.height < 640, 'Composer requires scrolling');
+  const addButton = await window.getByRole('button', { name: 'コメントを追加', exact: true }).boundingBox();
+  assert.ok(addButton.y + addButton.height < 640, 'Save button is outside the visible panel');
+  await window.locator('[data-test-long-context]').evaluate(node => node.remove());
+  await window.setViewportSize({ width: 1480, height: 900 });
   const scrollAnchor = await window.evaluate(() => {
     const area = document.querySelector('.document-scroll'), top = area.getBoundingClientRect().top;
     const group = [...area.querySelectorAll('.paragraph-group')].find(group => group.getBoundingClientRect().bottom > top);

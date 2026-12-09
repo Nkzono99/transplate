@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useDeferredValue } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
-import type { Language, PdfSource, Paragraph, Project, SelectionRequest, SelectionResult, RecentProject, UpdateState } from './shared/types';
+import type { Language, PdfSource, Paragraph, Project, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
+import { CommentComposer } from './components/CommentComposer';
 import appIcon from './assets/app-icon.svg';
 import { TexContent } from './components/TexContent';
 import { SentenceText } from './components/SentenceText';
@@ -13,6 +14,7 @@ const PdfViewer = lazy(() => import('./components/PdfViewer').then(module => ({ 
 
 const api = window.transplate;
 const names = { ja: '日本語', en: 'English' };
+const noHeadings: ManuscriptHeading[] = [];
 type Modal = 'clone' | 'git' | 'log' | null;
 type ScrollAnchor = { id: string; offset: number };
 type ProjectView = { language: Language; mode: 'pdf' | 'reader' | 'tex'; drafts: Record<string, string>; selection: SelectionResult | null; zoom: number; scroll: number; anchor?: ScrollAnchor };
@@ -41,7 +43,8 @@ export function App() {
   if (!views.current) views.current = restoredViews();
   const currentView = useRef<{ root: string; language: Language; mode: 'pdf' | 'reader' | 'tex'; drafts: Record<string,string>; selection: SelectionResult | null; zoom: number } | null>(null);
   const scrollToRestore = useRef<{ top: number; anchor?: ScrollAnchor } | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const drafts = useRef<Record<string, string>>({});
+  const persistenceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -51,6 +54,7 @@ export function App() {
   const [pdf, setPdf] = useState<PdfSource | null>(null);
   const [zoom, setZoom] = useState(1.05);
   const [filter, setFilter] = useState('');
+  const renderedFilter = useDeferredValue(filter);
   const [commentFilter, setCommentFilter] = useState<'all' | Language>('all');
   const [sideTab, setSideTab] = useState<'review' | 'comments'>('review');
   const [shift, setShift] = useState(false);
@@ -62,9 +66,8 @@ export function App() {
   const selectionInput = useRef<HTMLTextAreaElement>(null);
   const doc = project?.documents[language];
   const draftKey = selection ? `${selection.source.id}:${selection.sentences.flatMap(match => match.sourceIndices).join(',') || 'paragraph'}` : '';
-  const draft = drafts[draftKey] ?? '';
   const other = language === 'ja' ? 'en' : 'ja';
-  currentView.current = project ? { root: project.root, language, mode, drafts, selection, zoom } : null;
+  currentView.current = project ? { root: project.root, language, mode, drafts: drafts.current, selection, zoom } : null;
   function rememberView(persist = true) {
     const view = currentView.current;
     const area = document.querySelector('.document-scroll');
@@ -80,11 +83,22 @@ export function App() {
     // Synchronous persistence also runs before Electron closes windows for an update.
     if (persist) localStorage.setItem('transplate.views', JSON.stringify([...views.current].slice(-20)));
   }
+  function scheduleViewSave() {
+    clearTimeout(persistenceTimer.current);
+    persistenceTimer.current = setTimeout(() => {
+      try { rememberView(); } catch { setError('入力途中のコメントをPCに保持できませんでした。終了前に TeX に保存してください。'); }
+    }, 250);
+  }
+  const recordDraft = useCallback((key: string, value: string) => {
+    drafts.current[key] = value;
+    if (currentView.current) currentView.current.drafts = drafts.current;
+    scheduleViewSave();
+  }, []);
   function displayProject(next: Project) {
     setAssetVersion(value => value + 1);
     const view = views.current.get(next.root);
     setProject(next); setLanguage(view?.language ?? 'ja'); setMode(view?.mode ?? 'pdf');
-    setDrafts(view?.drafts ?? {}); setZoom(view?.zoom ?? 1.05); setFilter(''); setFlips({}); setFlipReset(value => value + 1);
+    drafts.current = { ...(view?.drafts ?? {}) }; setZoom(view?.zoom ?? 1.05); setFilter(''); setFlips({}); setFlipReset(value => value + 1);
     const source = view?.selection && next.documents[view.language].paragraphs.find(p => p.id === view.selection!.source.id && p.hash === view.selection!.source.hash);
     const target = view?.selection?.target && next.documents[view.language === 'ja' ? 'en' : 'ja'].paragraphs.find(p => p.id === view.selection!.target!.id && p.hash === view.selection!.target!.hash);
     setSelection(source && view?.selection ? { ...view.selection, source, target, candidates: next.documents[view.language === 'ja' ? 'en' : 'ja'].paragraphs, sentences: target ? view.selection.sentences : [], match: target ? view.selection.match : 'none' } : null);
@@ -117,9 +131,9 @@ export function App() {
   }, []);
   useEffect(() => {
     rememberView(false);
-    const timer = setTimeout(() => { try { rememberView(); } catch { setError('入力途中のコメントをPCに保持できませんでした。終了前に TeX に保存してください。'); } }, 250);
-    return () => clearTimeout(timer);
-  }, [project?.root, language, mode, drafts, selection, zoom]);
+    scheduleViewSave();
+    return () => clearTimeout(persistenceTimer.current);
+  }, [project?.root, language, mode, selection, zoom]);
   useEffect(() => {
     const save = () => { try { rememberView(); } catch { /* a visible error is already shown by autosave */ } };
     window.addEventListener('beforeunload', save);
@@ -230,14 +244,18 @@ export function App() {
     } else if (modifier || clickToFlip) void choose({ ...request, interaction: 'flip' });
   }
 
-  async function saveComment() {
-    if (!api || !selection || !draft.trim() || busy) return;
+  async function saveComment(body: string) {
+    if (!api || !selection || !body.trim() || busy) return false;
     const selected = selection;
     const selectedDraftKey = draftKey;
-    await perform('コメントを保存', () => api.comment({ paragraphId: selected.source.id, expectedHash: selected.source.hash, quote: selected.quote, body: draft }), p => {
-      setProject(p); setDrafts(previous => ({ ...previous, [selectedDraftKey]: '' }));
+    const saved = await perform('コメントを保存', () => api.comment({ paragraphId: selected.source.id, expectedHash: selected.source.hash, quote: selected.quote, body }), p => {
+      if (drafts.current[selectedDraftKey] === body) drafts.current = { ...drafts.current, [selectedDraftKey]: '' };
+      if (currentView.current) currentView.current.drafts = drafts.current;
+      scheduleViewSave();
+      setProject(p);
       setNotice(`${names[selected.source.language]}の TeX にコメントを保存しました`);
     });
+    return !!saved;
   }
 
   function changeCounterpart(targetId: string) {
@@ -263,8 +281,9 @@ export function App() {
   }
 
   const paragraphs = doc?.paragraphs ?? [];
-  const sections = [...new Set(paragraphs.map(p => p.section))];
-  const comments = project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [];
+  const sections = doc?.headings ?? noHeadings;
+  const chaptered = sections.some(heading => heading.kind === 'chapter');
+  const comments = useMemo(() => project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [], [project?.comments, commentFilter]);
 
   return <PreviewProvider project={project} language={language} assetVersion={assetVersion}><div className={`app${shift ? ' is-shifting' : ''}`}>
     <header className="app-header">
@@ -303,7 +322,7 @@ export function App() {
           <div className="sidebar-controls"><div className="sidebar-view-controls"><div className="language-toggle">{(['ja', 'en'] as const).map(l => <button key={l} className={language === l ? 'active' : ''} disabled={!!busy} onClick={() => { ++sequence.current; setLanguage(l); setSelection(null); setFlips({}); setFlipReset(value => value + 1); }}>{l === 'ja' ? 'JA' : 'EN'}<span>{names[l]}</span></button>)}</div><div className="view-toggle"><button className={mode === 'pdf' ? 'active' : ''} onClick={() => setMode('pdf')} title="TeX PDF"><FileText size={14} />PDF</button><button className={mode === 'reader' ? 'active' : ''} onClick={() => setMode('reader')}><BookOpen size={14} />本文</button><button className={mode === 'tex' ? 'active' : ''} onClick={() => setMode('tex')} title="TeX ソース"><Code2 size={15} /></button></div></div><button className={`click-mode-toggle${clickToFlip ? ' active' : ''}`} aria-label="クリック反転" aria-pressed={clickToFlip} title="ON: クリックで反転。ドラッグ選択からは反転せずコメントできます。Shift も使用できます。" onClick={() => setClickToFlip(value => !value)}><Languages size={14} /><span>クリック反転</span><span className="toggle-track" aria-hidden="true"><span /></span><small>{clickToFlip ? 'ON' : 'OFF'}</small></button><small className="sidebar-hint">選択でコメント · Shiftでも反転 · Escで戻す</small><div className="sidebar-zoom"><span>表示倍率</span><button className="icon-button" title="縮小" onClick={() => setZoom(z => Math.max(.65, z - .1))}><ZoomOut size={14} /></button><span>{Math.round(zoom * 100)}%</span><button className="icon-button" title="拡大" onClick={() => setZoom(z => Math.min(1.8, z + .1))}><ZoomIn size={14} /></button></div></div>
           <label className="search"><Search size={14} /><input placeholder="本文を検索" value={filter} onChange={e => { setFilter(e.target.value); if (e.target.value) setMode('reader'); }} /></label>
           <div className="outline-heading">目次<span>{sections.length}</span></div>
-          <nav className="outline">{sections.map((section, index) => <button key={section} onClick={() => { const p = paragraphs.find(p => p.section === section); if (p) { setFilter(''); focusParagraph(p); } }}><span className="section-number">{String(index + 1).padStart(2, '0')}</span><span>{section}</span><ChevronRight size={12} /></button>)}</nav>
+          <nav className="outline">{sections.map(heading => <button key={heading.id} style={{ paddingLeft: `${Math.max(0, heading.level - (chaptered ? 0 : 1)) * 10}px` }} onClick={() => { setFilter(''); setMode('reader'); requestAnimationFrame(() => document.getElementById(heading.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })); }}><span className="section-number">{heading.number ?? ''}</span><span>{heading.title}</span><ChevronRight size={12} /></button>)}</nav>
           <div className="sidebar-bottom"><button className="quiet update-settings-button" onClick={() => setShowUpdates(true)}><Settings size={13} />設定と更新{updateState?.phase === 'downloaded' && <span className="path-dot" />}</button><div className="local-status"><span className="path-dot" />ローカルの原稿を編集中</div><div className="git-mini"><GitBranch size={13} /><span>{project.git.branch || 'Git 未接続'}</span><span>↑{project.git.ahead} ↓{project.git.behind}</span></div><button className="quiet" disabled={!!busy} onClick={() => void perform('再読込み', () => api!.refresh(), p => { setProject(p); setAssetVersion(value => value + 1); setSelection(null); setNotice('原稿を再読込みしました'); })}><RefreshCw size={13} />再読込み</button></div>
         </aside>
 
@@ -314,7 +333,7 @@ export function App() {
               <article className={`paper ${mode === 'tex' ? 'source-paper' : ''}`} style={{ '--reader-scale': zoom } as React.CSSProperties}
                 onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect}>
                 <div className="paper-eyebrow">{language === 'ja' ? '日本語原稿' : 'ENGLISH MANUSCRIPT'}<span>{mode === 'tex' ? 'TEX SOURCE' : 'READING VIEW'}</span></div><h1>{project.title}</h1><div className="paper-rule" />
-                <ReaderBody paragraphs={paragraphs} comments={project.comments} filter={filter} language={language} code={mode === "tex"} selectedId={selection?.source.id} flips={flips} onComment={beginComment} />
+                <ReaderBody paragraphs={paragraphs} headings={sections} comments={project.comments} filter={renderedFilter} language={language} code={mode === "tex"} selectedId={selection?.source.id} flips={flips} onComment={beginComment} />
                 <div className="paper-end">{language === 'ja' ? '原稿の終わり' : 'END OF MANUSCRIPT'}</div>
               </article>
             </>}
@@ -324,12 +343,12 @@ export function App() {
 
         <aside className="review-panel">
           <div className="review-tabs"><button className={sideTab === 'review' ? 'active' : ''} onClick={() => setSideTab('review')}><Languages size={15} />対訳と添削</button><button className={sideTab === 'comments' ? 'active' : ''} onClick={() => setSideTab('comments')}><MessageSquare size={14} />コメント<span>{project.comments.length}</span></button></div>
-          {sideTab === 'review' ? selection ? <div className="review-content"><div className="review-heading"><span>選択した文章</span><button className="icon-button" title="選択を閉じる" onClick={() => setSelection(null)}><X size={14} /></button></div><div className="source-quote"><span className="language-badge">{selection.source.language.toUpperCase()}</span><p>{selection.quote}</p></div><div className="source-location" title={selection.source.file}>{selection.source.file.split('/').at(-1)}:{selection.source.line}<button title="原稿の段落を表示" onClick={() => focusParagraph(selection.source)}><ArrowUpRight size={12} /></button></div>
+          {sideTab === 'review' ? selection ? <div className="review-content"><div className="review-context"><div className="review-heading"><span>選択した文章</span><button className="icon-button" title="選択を閉じる" onClick={() => setSelection(null)}><X size={14} /></button></div><div className="source-quote"><span className="language-badge">{selection.source.language.toUpperCase()}</span><p>{selection.quote}</p></div><div className="source-location" title={selection.source.file}>{selection.source.file.split('/').at(-1)}:{selection.source.line}<button title="原稿の段落を表示" onClick={() => focusParagraph(selection.source)}><ArrowUpRight size={12} /></button></div>
               <div className="translation-heading"><span><Languages size={14} />{names[other]}の対応する文</span><span className={`match-badge ${selection.match}`}>{selection.match === 'confirmed' ? '確認済み' : selection.match === 'marker' ? '対応 ID' : selection.match === 'estimated' ? '推定対応' : '未対応'}</span></div>
               {selection.target ? <div className="translation-card"><TexContent language={other} raw={selection.sentences.length ? selection.sentences.map(match => match.targetRaw).join(' ') : selection.target.raw} />{selection.sentences.some(match => match.estimated) && <small className="sentence-estimate">文の順序・長さからの推定対応</small>}</div> : <p className="muted empty-translation">対応する段落を選択してください。</p>}
               <details className="alignment-details"><summary>対応を確認・変更<ChevronDown size={13} /></summary><p>推定は同じファイル名・段落順によるものです。内容を確かめ、正しい対応を保存してください。</p><label>対応する段落<select aria-label="対応する段落" value={selection.target?.id ?? ''} onChange={e => changeCounterpart(e.target.value)}><option value="">選択してください</option>{selection.candidates.map(p => <option key={p.id} value={p.id}>{p.key} · {p.ordinal + 1} · {p.text.slice(0, 60)}</option>)}</select></label><button className="button-outline full" disabled={!selection.target || !!busy} onClick={() => void perform('対応を保存', () => api!.align(selection.source.id, selection.target!.id), p => { setProject(p); setSelection({ ...selection, match: 'confirmed' }); setNotice('日英の対応を保存しました'); })}><Check size={13} />この対応を保存</button></details>
-              <div className="comment-composer"><div className="composer-heading"><MessageSquare size={15} /><strong>添削コメント</strong><span>{names[selection.source.language]}に保存</span></div><textarea ref={selectionInput} aria-label="添削コメント" placeholder="伝えたいこと、直したい表現を書く…" value={draft} onChange={e => setDrafts(previous => ({ ...previous, [draftKey]: e.target.value }))} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void saveComment(); } }} /><div className="composer-foot"><span><code>%&gt;</code> として TeX に保存</span><kbd>Ctrl ↵</kbd></div><button className="button-green full" disabled={!draft.trim() || !!busy} onClick={() => void saveComment()}><Plus size={15} />コメントを追加</button></div>
               <div className="review-note"><Check size={13} /><span>対訳を見ていても、コメントの保存先は<br /><strong>{names[selection.source.language]}の原稿</strong>です。</span></div>
+              </div><CommentComposer key={`${project.root}:${draftKey}`} initialValue={drafts.current[draftKey] ?? ""} draftKey={draftKey} language={selection.source.language} busy={!!busy} inputRef={selectionInput} onDraft={recordDraft} onSave={saveComment} />
             </div> : <div className="review-empty"><div className="empty-symbol"><Languages size={30} /><span>↔</span></div><h3>選んで、コメントする。</h3><p>ドラッグで文章を選択して、<br />「コメント」で添削できます。<br />本文の反転は不要です。</p><div className="shortcut-example"><span>JA</span><span>日本語を選ぶ</span><ChevronRight size={13} /><span>EN</span></div><div className="shortcut-example"><span>EN</span><span>英語を選ぶ</span><ChevronRight size={13} /><span>JA</span></div><small>対訳はクリック反転、または Shift＋クリック。</small></div> : <div className="comments-content"><div className="comment-filters">{(['all', 'ja', 'en'] as const).map(l => <button key={l} className={commentFilter === l ? 'active' : ''} onClick={() => setCommentFilter(l)}>{l === 'all' ? 'すべて' : names[l]}</button>)}</div>{!comments.length && <div className="no-comments"><MessageSquare size={26} /><p>まだコメントはありません。</p></div>}{comments.map(c => <div className="comment-card" key={c.id}><div><span className="language-badge">{c.language.toUpperCase()}</span><span className="comment-filename" title={c.file}>{c.file.split('/').at(-1)}:{c.line}</span>{c.managed && <button className="icon-button" title="このコメントを削除" aria-label="このコメントを削除" disabled={!!busy} onClick={() => void perform('コメントを削除', () => api!.removeComment(c.id), setProject)}><Trash2 size={13} /></button>}</div>{c.quote && <blockquote>{c.quote}</blockquote>}<p>{c.body}</p><span className="saved-label"><Check size={11} />TeX に保存済み</span></div>)}</div>}
           <div className="review-panel-footer"><span className="path-dot" />原稿はローカルに保存されます</div>
         </aside>

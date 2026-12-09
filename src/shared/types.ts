@@ -12,6 +12,7 @@ export interface Paragraph {
   text: string;
   hash: string;
   section: string;
+  headingId?: string;
   marker?: string;
 }
 export interface ReviewComment {
@@ -29,8 +30,10 @@ export interface DocumentInfo {
   pdfTime?: number;
   stale: boolean;
   paragraphs: Paragraph[];
+  headings?: ManuscriptHeading[];
   tex?: TexContext;
 }
+export interface ManuscriptHeading { id: string; title: string; level: number; kind?: string; number?: string; paragraphId?: string }
 export interface TexMacro { body: string; args: number; optional?: string }
 export interface TexContext { macros: Record<string, TexMacro>; graphicsPaths: string[] }
 export interface FigureRequest { language: Language; path: string; root: string }
