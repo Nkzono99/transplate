@@ -51,6 +51,12 @@ async function until(predicate, label) {
   throw new Error(`Timed out: ${label}`);
 }
 let app;
+const diagnostics = [];
+function observe(application, page) {
+  application.process().stdout?.on('data', data => diagnostics.push(String(data)));
+  application.process().stderr?.on('data', data => diagnostics.push(String(data)));
+  page.on('pageerror', error => diagnostics.push(error.stack));
+}
 try {
   // Inspect the compiled executable manifests as well as the configuration.
   for (const executable of [baseline, path.join(output, `Transplate-Setup-${version}-x64.exe`)]) {
@@ -62,6 +68,7 @@ try {
   assert.equal(installedVersion(), '0.0.0');
   assert.ok(!(await readdir(path.join(installDir, 'resources'))).includes('elevate.exe'));
   app = await launch(); let page = await app.firstWindow();
+  observe(app, page);
   await page.setViewportSize({ width: 1480, height: 900 });
   await page.getByRole('button', { name: '本文', exact: true }).click();
   await page.getByRole('button', { name: '段落 1 を添削', exact: true }).first().click();
@@ -79,6 +86,7 @@ try {
   const running = await exec('powershell.exe', ['-NoProfile', '-Command', `(Get-Process Transplate -ErrorAction SilentlyContinue | Where-Object Path -eq '${path.join(installDir, 'Transplate.exe').replaceAll("'", "''")}').Count`], { windowsHide: true });
   assert.equal(Number(running.stdout.trim()), 0, 'background apply must not force a restart');
   app = await launch(); page = await app.firstWindow();
+  observe(app, page);
   await page.setViewportSize({ width: 1480, height: 900 });
   await page.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === 'Unfinished note survives background update.');
   const state = await page.evaluate(() => window.transplate.updates());
@@ -90,6 +98,15 @@ try {
   await app.close(); app = undefined;
   assert.ok(requests.includes('latest.yml')); assert.ok(requests.some(name => name.endsWith('.exe')));
   console.log(`Installed update passed: 0.0.0 -> ${version}; download while editing, silent exit-time installation, no forced relaunch, draft and preferences restored.`);
+} catch (error) {
+  if (app) {
+    const page = await app.firstWindow();
+    diagnostics.push(await page.locator('body').innerText());
+    diagnostics.push(JSON.stringify(await app.evaluate(({ app, BrowserWindow }) => ({ version: app.getVersion(), project: process.env.TRANSPLATE_PROJECT, profile: app.getPath('userData'), document: BrowserWindow.getAllWindows()[0]?.webContents.getURL() }))));
+    await page.screenshot({ path: 'artifacts/installed-update-failure.png' }).catch(() => {});
+  }
+  console.error(diagnostics.join('\n').slice(-20000));
+  throw error;
 } finally {
   if (app) await app.close();
   await new Promise(resolve => server.close(resolve));

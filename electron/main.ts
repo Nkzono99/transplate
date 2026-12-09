@@ -38,7 +38,9 @@ async function open(root: string) {
 function handle(channel: string, action: (...args: any[]) => unknown, mutation = false) {
   ipcMain.handle(channel, (event, ...args) => {
     const url = event.senderFrame?.url ?? '';
-    const trusted = event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame && (dev ? new URL(url).origin === dev : url === new URL('../dist/index.html', import.meta.url).href);
+    // Chromium and Node can spell the same installed Windows short path differently.
+    // Navigation is blocked; only this window's current local main document owns IPC.
+    const trusted = event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame && (dev ? new URL(url).origin === dev : url.startsWith('file:') && url === window.webContents.getURL());
     if (!trusted) throw new Error('Untrusted IPC sender');
     return mutation ? service.exclusive(async () => action(...args)) : action(...args);
   });
