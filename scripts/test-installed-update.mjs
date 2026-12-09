@@ -62,6 +62,7 @@ try {
   assert.equal(installedVersion(), '0.0.0');
   assert.ok(!(await readdir(path.join(installDir, 'resources'))).includes('elevate.exe'));
   app = await launch(); let page = await app.firstWindow();
+  await page.setViewportSize({ width: 1480, height: 900 });
   await page.getByRole('button', { name: '本文', exact: true }).click();
   await page.getByRole('button', { name: '段落 1 を添削', exact: true }).first().click();
   await page.getByLabel('添削コメント', { exact: true }).fill('Unfinished note survives background update.');
@@ -78,6 +79,7 @@ try {
   const running = await exec('powershell.exe', ['-NoProfile', '-Command', `(Get-Process Transplate -ErrorAction SilentlyContinue | Where-Object Path -eq '${path.join(installDir, 'Transplate.exe').replaceAll("'", "''")}').Count`], { windowsHide: true });
   assert.equal(Number(running.stdout.trim()), 0, 'background apply must not force a restart');
   app = await launch(); page = await app.firstWindow();
+  await page.setViewportSize({ width: 1480, height: 900 });
   await page.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === 'Unfinished note survives background update.');
   const state = await page.evaluate(() => window.transplate.updates());
   assert.equal(state.version, version); assert.equal(state.background, true);

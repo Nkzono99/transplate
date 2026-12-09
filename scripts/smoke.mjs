@@ -75,6 +75,7 @@ async function screenshot(file) {
 }
 try {
   window = await app.firstWindow();
+  await window.setViewportSize({ width: 1480, height: 900 });
   window.setDefaultTimeout(15000);
   window.on('pageerror', error => errors.push(error.message));
   window.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -234,9 +235,14 @@ try {
   await window.reload();
   await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === 'First project draft, not saved.');
   assert.equal((await window.evaluate(() => window.transplate.updates())).background, true);
+  await window.setViewportSize({ width: 1020, height: 640 });
+  assert.ok(await window.locator('.project-title').isVisible(), 'project title must survive a short display');
+  await window.getByRole('button', { name: '設定と更新', exact: true }).click();
+  await window.getByRole('dialog', { name: '設定と更新' }).waitFor();
+  await window.getByRole('button', { name: '設定を閉じる' }).click();
   assert.deepEqual(errors, []);
   console.log(`Desktop smoke passed: click/Shift flipping, comment without flipping, stable sentence layout, math/units/macros, PDF/SVG figures, project switching with drafts, Git review workflow.\nArtifacts: artifacts/review-ja.png, artifacts/review-en-pdf.png, artifacts/preview-figures.png\nTemporary project: ${root}`);
 } catch (error) {
-  if (window) console.error('Desktop state:', await window.locator('.error-banner').allTextContents(), await window.locator('.source-quote p').allTextContents(), 'PDF flips:', await window.locator('.pdf-sentence-flip').count(), errors);
+  if (window) console.error('Desktop state:', await window.evaluate(() => ({ viewport: [innerWidth, innerHeight] })), await window.locator('.error-banner').allTextContents(), await window.locator('.source-quote p').allTextContents(), 'PDF flips:', await window.locator('.pdf-sentence-flip').count(), errors);
   throw error;
 } finally { await app.close(); }

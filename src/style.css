@@ -70,3 +70,7 @@
 .update-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }
 .update-error { color: var(--theme-error); overflow-wrap: anywhere; }
 .update-settings-button { margin-bottom: 10px; }
+/* Keep project controls reachable on short laptop/CI displays. */
+.sidebar { overflow-y: auto; scrollbar-width: thin; }
+.sidebar > :not(.outline) { flex-shrink: 0; }
+.sidebar .outline { flex: 1 1 80px; min-height: 60px; }
