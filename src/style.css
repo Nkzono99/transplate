@@ -11,15 +11,15 @@
 /* Sentence flips retain the source language for review comments. */
 .sentence{border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;transition:background-color .12s,color .12s}
 .is-shifting .sentence{cursor:pointer}.is-shifting .sentence:not(.sentence-flipped):hover{background:var(--theme-selection);outline:1px solid var(--theme-accent)}
-.sentence.sentence-flipped{background:var(--theme-inverse);color:var(--theme-inverse-text);padding:3px 5px;cursor:text;line-height:2.25}
-.sentence-flipped .katex{color:inherit}.sentence-flipped .katex-error{color:var(--theme-warning-bg)!important}
-.sentence-language{font-family:Consolas,monospace;font-size:8px;letter-spacing:.6px;color:var(--theme-inverse-muted);border:1px solid var(--theme-muted);border-radius:3px;padding:0 3px;margin-right:6px;vertical-align:middle;user-select:none}
+.sentence.sentence-flipped{background:var(--theme-translation-bg);color:inherit;padding:3px 5px;cursor:text;line-height:2.25}
+.sentence-flipped .katex{color:inherit}.sentence-flipped .katex-error{color:var(--theme-warning)!important}
+.sentence-language{font-family:Consolas,monospace;font-size:8px;letter-spacing:.6px;color:var(--theme-secondary);border:1px solid var(--theme-translation-border);border-radius:3px;padding:0 3px;margin-right:6px;vertical-align:middle;user-select:none}
 .sentence-estimate{display:block;font-family:"Segoe UI",sans-serif;font-size:9px;color:var(--theme-muted);border-top:1px solid var(--theme-panel);padding-top:8px;margin-top:11px}
-.pdf-sentence-mark{position:absolute;background:color-mix(in srgb,var(--theme-fg) 40.0%,transparent);mix-blend-mode:multiply;pointer-events:none;z-index:2;border-radius:2px}
-.pdf-sentence-flip{position:absolute;z-index:3;background:var(--theme-inverse);color:var(--theme-inverse-text);border:1px solid var(--theme-accent);border-radius:7px;padding:11px 14px;box-shadow:0 5px 18px color-mix(in srgb,var(--theme-fg) 18.8%,transparent);max-height:225px;overflow:auto;cursor:text}
-.pdf-flip-heading{display:flex;align-items:center;gap:8px;font-family:Consolas,monospace;font-size:9px;color:var(--theme-inverse-muted);padding-bottom:7px;user-select:none}
+.pdf-sentence-mark{position:absolute;background:color-mix(in srgb,var(--theme-accent) 16%,transparent);mix-blend-mode:multiply;pointer-events:none;z-index:2;border-radius:2px}
+.pdf-sentence-flip{position:absolute;z-index:3;background:var(--theme-translation-bg);color:var(--theme-fg);border:1px solid var(--theme-translation-border);border-radius:7px;padding:11px 14px;box-shadow:0 5px 18px color-mix(in srgb,var(--theme-fg) 8%,transparent);max-height:225px;overflow:auto;cursor:text}
+.pdf-flip-heading{display:flex;align-items:center;gap:8px;font-family:Consolas,monospace;font-size:9px;color:var(--theme-secondary);padding-bottom:7px;user-select:none}
 .pdf-flip-heading small{font-family:"Segoe UI",sans-serif;font-size:8px;color:var(--theme-muted)}
-.pdf-flip-heading button{margin-left:auto;color:var(--theme-inverse-muted);border-radius:3px;padding:1px}.pdf-flip-heading button:hover{background:var(--theme-secondary)!important}
+.pdf-flip-heading button{margin-left:auto;color:var(--theme-secondary);border-radius:3px;padding:1px}.pdf-flip-heading button:hover{background:var(--theme-translation-border)!important}
 .pdf-flip-text{font-family:Georgia,"Yu Mincho",serif;font-size:13px;line-height:1.9;overflow-wrap:anywhere}.pdf-flip-text .katex{color:inherit}
 @media(prefers-reduced-motion:reduce){.sentence{transition:none}}
 
@@ -34,9 +34,9 @@
 .brand-period,.translation-heading>span:first-child{color:var(--theme-purple)}
 .paragraph.selected{border-color:var(--theme-accent);background:color-mix(in srgb,var(--theme-selection) 35%,transparent)}
 .source-quote{border-left-color:var(--theme-accent);background:var(--theme-selection)}
-.sentence-flipped,.pdf-sentence-flip{background:var(--theme-inverse);color:var(--theme-inverse-text)}
-.sentence-language{color:var(--theme-inverse-muted);border-color:var(--theme-accent)}
-.pdf-flip-heading,.pdf-flip-heading small{color:var(--theme-inverse-muted)}
+.sentence-flipped,.pdf-sentence-flip{background:var(--theme-translation-bg);color:var(--theme-fg)}
+.sentence-language{color:var(--theme-secondary);border-color:var(--theme-translation-border)}
+.pdf-flip-heading,.pdf-flip-heading small{color:var(--theme-secondary)}
 .source-paper pre{color:var(--theme-blue)}
 .error-banner{background:var(--theme-warning-bg);color:var(--theme-error)}
 
@@ -50,7 +50,7 @@
 /* A shorter translation overlays the original inline footprint. The hidden original
    still participates in line breaking, so every following character keeps its place. */
 .paragraph p,.source-paper pre{position:relative}.sentence.sentence-flipped{position:static;background:none;color:inherit;padding:0;line-height:inherit}
-.sentence-translation{display:inline}.sentence-translated-content{background:var(--theme-inverse);color:var(--theme-inverse-text);border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;line-height:inherit}.sentence-translated-content .katex{color:inherit}.sentence-indent{display:none}
+.sentence-translation{display:inline}.sentence-translated-content{background:var(--theme-translation-bg);color:inherit;border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;line-height:inherit}.sentence-translated-content .katex{color:inherit}.sentence-indent{display:none}
 .sentence[data-layout="measuring"]>.sentence-original{visibility:visible}.sentence[data-layout="preserved"]>.sentence-original{visibility:hidden}
 .sentence[data-layout="measuring"]>.sentence-translation,.sentence[data-layout="preserved"]>.sentence-translation{position:absolute;display:block;text-align:left;font:inherit;line-height:inherit;pointer-events:none}
 .sentence[data-layout="measuring"]>.sentence-translation{visibility:hidden}.sentence[data-layout="preserved"]>.sentence-translation{visibility:visible}.sentence[data-layout="preserved"] .sentence-translated-content{pointer-events:auto}
