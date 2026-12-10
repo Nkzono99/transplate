@@ -13,7 +13,7 @@ import appIcon from './assets/app-icon.svg';
 import { TexContent } from './components/TexContent';
 import { SentenceText } from './components/SentenceText';
 import { ReaderBody, type SentenceFlips } from './components/ReaderBody';
-import { findCommentParagraph, selectParagraph } from './shared/review-selection';
+import { findCommentParagraph, indexCommentHighlights, selectParagraph } from './shared/review-selection';
 import { PreviewProvider } from './components/PreviewContext';
 import { readInteraction, mouseFlips, revealSentence, selectionContainsPoint, shortcut } from './shared/interaction';
 import { splitSentences } from './shared/sentences';
@@ -107,6 +107,10 @@ export function App() {
     }
   }, []);
   const doc = project?.documents[language];
+  const showPdfComments = mode === 'pdf' && !!doc?.pdf;
+  const commentHighlights = useMemo(() => doc && project?.comments.length
+    ? indexCommentHighlights(doc, project.comments.filter(comment => comment.language === language), showPdfComments)
+    : undefined, [doc, project?.comments, language, showPdfComments]);
   const navigation = useMemo(() => (doc?.paragraphs ?? []).flatMap(paragraph => splitSentences(paragraph.raw).flatMap(sentence => {
     const quote = readable(resolveTexReferences(sentence.renderRaw ?? sentence.raw, doc?.tex?.references));
     return /[\p{L}\p{N}]/u.test(quote) ? [{ paragraph, index: sentence.index, quote }] : [];
@@ -395,12 +399,15 @@ export function App() {
     if (!api || !selection || !body.trim() || busy) return false;
     const selected = selection;
     const selectedDraftKey = draftKey;
+    const selectionSequence = sequence.current;
     const saved = await perform('コメントを保存', () => api.comment({ paragraphId: selected.source.id, expectedHash: selected.source.hash, quote: selected.quote, body }), p => {
-      if (drafts.current[selectedDraftKey] === body) drafts.current = { ...drafts.current, [selectedDraftKey]: '' };
+      const draftUnchanged = drafts.current[selectedDraftKey] === body;
+      if (draftUnchanged) drafts.current = { ...drafts.current, [selectedDraftKey]: '' };
       if (currentView.current) currentView.current.drafts = drafts.current;
       scheduleViewSave();
       setProject(p);
       setNotice(`${names[selected.source.language]}の TeX にコメントを保存しました`);
+      if (draftUnchanged && sequence.current === selectionSequence && !document.querySelector('[role="dialog"]')) focusDocument();
     });
     return !!saved;
   }
@@ -575,12 +582,12 @@ export function App() {
 
         <section className="document-area">
           <div className="document-scroll" ref={documentArea} tabIndex={0} role="region" aria-label="原稿の選択操作" onKeyDown={onDocumentKeyDown} onScroll={() => setCommentAction(null)}>
-            {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}<button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button></div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} mouseMode={interaction.mouse} keyboardCommand={pdfCommand?.data === pdf ? pdfCommand : undefined} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
+            {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}<button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button></div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} mouseMode={interaction.mouse} commentQuotes={commentHighlights?.pdfQuotes} keyboardCommand={pdfCommand?.data === pdf ? pdfCommand : undefined} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
               {mode === 'pdf' && <div className="build-banner"><FileText size={19} /><div><strong>まだ PDF がありません</strong><span>現在は本文プレビューです。TeX をビルドすると組版された PDF を表示します。</span></div><button className="button-outline" disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を作成しました'); })}>TeX をビルド</button></div>}
               <article className={`paper ${mode === 'tex' ? 'source-paper' : 'manuscript-prose'}`} lang={language} style={{ '--reader-scale': zoom } as React.CSSProperties}
                 onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect} onContextMenu={event => { if (interaction.mouse !== 'shift-flip' && onReaderSelect(event, true)) { event.preventDefault(); event.stopPropagation(); } }}>
                 <div className="paper-eyebrow">{language === 'ja' ? '日本語原稿' : 'ENGLISH MANUSCRIPT'}<span>{mode === 'tex' ? 'TEX SOURCE' : 'READING VIEW'}</span></div><h1>{project.title}</h1><div className="paper-rule" />
-                <ReaderBody paragraphs={paragraphs} headings={sections} comments={project.comments} language={language} code={mode === "tex"} selectedId={selection?.source.id} selectedIndices={selection?.selectedIndices} flips={flips} onComment={beginComment} readingMasks={mode === 'tex' ? undefined : readingSummary?.masks} reviewMasks={reviewMarks.masks} />
+                <ReaderBody paragraphs={paragraphs} headings={sections} commentMasks={commentHighlights?.masks} language={language} code={mode === "tex"} selectedId={selection?.source.id} selectedIndices={selection?.selectedIndices} flips={flips} onComment={beginComment} readingMasks={mode === 'tex' ? undefined : readingSummary?.masks} reviewMasks={reviewMarks.masks} />
                 <div className="paper-end">{language === 'ja' ? '原稿の終わり' : 'END OF MANUSCRIPT'}</div>
               </article>
             </>}

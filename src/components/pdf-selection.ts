@@ -40,6 +40,12 @@ export function findPdfQuote(layer: HTMLElement, page: HTMLElement, quote: strin
   const boxes = boxesFor(runs, page, best.sentence.start, best.sentence.end, scale);
   return boxes.length ? { quote: best.sentence.raw, boxes } : undefined;
 }
+
+export function findPdfCommentBoxes(layer: HTMLElement, page: HTMLElement, quotes: ReadonlySet<string>, scale: number) {
+  const { text, runs } = textRuns(layer);
+  return splitSentences(text).flatMap(sentence => quotes.has(normalize(sentence.raw))
+    ? boxesFor(runs, page, sentence.start, sentence.end, scale) : []);
+}
 /** Locate the sentence under the pointer or the selected text, preserving wrapped lines. */
 export function pickPdfSentence(layer: HTMLElement, page: HTMLElement, x: number, y: number, scale: number) {
   const { text, runs } = textRuns(layer); if (!runs.length) return;

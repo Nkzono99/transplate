@@ -155,16 +155,18 @@
 .outline .section-number{min-width:28px;width:auto;white-space:nowrap;flex-shrink:0}
 @media(max-width:1200px){.review-context{padding:19px 17px}.review-content>.comment-composer{padding-left:17px;padding-right:17px}}
 
-.sentence-selected>.sentence-original,.sentence-selected .figure-prose{background:color-mix(in srgb,var(--theme-accent) 16%,var(--theme-paper));border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
-.sentence-unread { --unread-wash: color-mix(in srgb, var(--theme-warning-bg) 37%, var(--theme-paper)); --unread-color: var(--unread-wash); }
-.sentence-unread.sentence-selected { --unread-color: color-mix(in srgb, var(--unread-wash), var(--theme-selection) 18%); }
-.sentence-unread > .sentence-original:not(:has(.embedded-figure)),
-.sentence-unread .figure-prose,
-.sentence-unread .sentence-translated-content {
-  background: var(--unread-color);
+.sentence-selected>.sentence-original,.sentence-selected .figure-prose,.sentence-selected .sentence-translated-content{background:color-mix(in srgb,var(--theme-accent) 16%,var(--theme-paper));border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.sentence-unread:where(:not(.sentence-selected)) > .sentence-original:not(:has(.embedded-figure)),
+.sentence-unread:where(:not(.sentence-selected)) .figure-prose,
+.sentence-unread:where(:not(.sentence-selected)) .sentence-translated-content {
+  background: color-mix(in srgb, var(--theme-warning-bg) 50%, var(--theme-paper));
   border-radius: 3px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
+}
+.sentence-commented {
+  --review-mark: var(--theme-purple);
+  --review-wash: color-mix(in srgb, var(--review-mark) 13%, var(--theme-paper));
 }
 .sentence-pulled {
   --review-mark: #369d67;
@@ -174,13 +176,17 @@
   --review-mark: var(--theme-error);
   --review-wash: color-mix(in srgb, var(--review-mark) 14%, var(--theme-paper));
 }
-:is(.sentence-pulled, .sentence-flagged).sentence-selected {
+.sentence-commented:is(.sentence-pulled, .sentence-flagged) {
+  --review-stripe: linear-gradient(color-mix(in srgb, var(--theme-purple) 50%, transparent) 2px, transparent 2px);
+}
+:is(.sentence-commented, .sentence-pulled, .sentence-flagged).sentence-selected {
   --review-wash: color-mix(in srgb, var(--review-mark) 23%, var(--theme-paper));
 }
-:is(.sentence-pulled, .sentence-flagged) > .sentence-original:not(:has(.embedded-figure)),
-:is(.sentence-pulled, .sentence-flagged) .figure-prose,
-:is(.sentence-pulled, .sentence-flagged) .sentence-translated-content {
+:is(.sentence-commented, .sentence-pulled, .sentence-flagged) > .sentence-original:not(:has(.embedded-figure)),
+:is(.sentence-commented, .sentence-pulled, .sentence-flagged) .figure-prose,
+:is(.sentence-commented, .sentence-pulled, .sentence-flagged) .sentence-translated-content {
   background: var(--review-wash);
+  background-image: var(--review-stripe, none);
   border-radius: 3px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
@@ -239,6 +245,12 @@
 .reader-font-options select { display: block; width: 100%; margin-top: 6px; padding: 7px 5px; font-size: 11px; }
 .reader-font-options .font-preview { margin: 6px 0 0; padding: 6px 8px; background: var(--theme-panel); border-radius: 4px; font-size: 14px; line-height: 1.6; }
 .document-scroll:focus-visible{outline:1px solid var(--theme-accent);outline-offset:-2px}
+.document-scroll:focus-visible .sentence-selected:not(.sentence-flipped, :has(.embedded-figure)),
+.document-scroll:focus-visible .sentence-selected .figure-prose,
+.document-scroll:focus-visible .sentence-selected .sentence-translated-content,
+.document-scroll:focus-visible .pdf-selection-mark {
+  outline: 1px solid var(--theme-accent);
+}
 .tex-list { margin: .45em 0; padding-inline-start: 1.65em; }
 .tex-list li > p, .tex-list dd > p, .tex-labelled-item > div > p { margin: .2em 0; }
 .tex-list li::marker { color: var(--theme-secondary); }
@@ -252,6 +264,7 @@
 
 .display-math{position:relative}.display-math:has(.equation-tags){padding:0 46px}.equation-tags{position:absolute;inset:0 0 0 auto;display:flex;flex-direction:column;justify-content:space-around;font-family:Georgia,serif;font-size:.95em;pointer-events:none}
 
-.pdf-selection-mark{position:absolute;background:color-mix(in srgb,var(--theme-accent) 18%,transparent);border-bottom:1px solid color-mix(in srgb,var(--theme-accent) 45%,transparent);pointer-events:none;border-radius:2px;z-index:2}.sentence-selected .sentence-translated-content{background:color-mix(in srgb,var(--theme-accent) 16%,var(--theme-paper))}
+.pdf-selection-mark{position:absolute;background:color-mix(in srgb,var(--theme-accent) 18%,transparent);border-bottom:1px solid color-mix(in srgb,var(--theme-accent) 45%,transparent);pointer-events:none;border-radius:2px;z-index:2}
+.pdf-comment-mark{position:absolute;background:color-mix(in srgb,var(--theme-purple) 15%,transparent);pointer-events:none;border-radius:2px;z-index:1}
 
 .equation-tags>span{flex:1;display:flex;align-items:center;justify-content:flex-end}

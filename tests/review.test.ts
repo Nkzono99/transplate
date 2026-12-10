@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ProjectService } from '../electron/project';
 import { findCounterpart, matchSelection, parseComments, stripComment } from '../electron/manuscript';
-import { selectParagraph } from '../src/shared/review-selection';
+import { indexCommentHighlights, selectParagraph } from '../src/shared/review-selection';
 import { splitSentences } from '../src/shared/sentences';
 
 test('reader selection agrees with main-process selection for every source sentence in both languages', async () => {
@@ -32,6 +32,18 @@ async function fixture(crlf = false) {
   const project = await service.open(root);
   return { root, service, project };
 }
+
+test('saved comment quotes color only their source sentences, and removing a comment clears the color', async () => {
+  const { service, project } = await fixture();
+  const paragraph = project.documents.en.paragraphs[0];
+  const quote = 'enlarging the computational domain';
+  const saved = await service.comment({ paragraphId: paragraph.id, expectedHash: paragraph.hash, quote, body: 'Clarify this comparison.' });
+  const highlights = indexCommentHighlights(saved.documents.en, saved.comments, true);
+  assert.deepEqual([...highlights.masks], [[paragraph.id, '010']]);
+  assert.equal(highlights.pdfQuotes.size, 1);
+  const removed = await service.removeComment(saved.comments[0].id);
+  assert.equal(indexCommentHighlights(removed.documents.en, removed.comments, true).masks.size, 0);
+});
 
 test('TeX comment boundaries respect escaped percent and escaped backslash', () => {
   assert.equal(stripComment('50\\% remains % ignored'), '50\\% remains ');

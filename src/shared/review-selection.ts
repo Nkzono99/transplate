@@ -6,10 +6,31 @@ import { expandTexMacros, resolveTexReferences } from './tex';
 type SentenceData = { raw: string; sentences: Sentence[]; normalized?: string[]; context?: TexContext; target?: Paragraph; targetRaw?: string; pairs?: SentenceMatch[] };
 const sentenceData = new WeakMap<Paragraph, SentenceData>();
 const paragraphIndexes = new WeakMap<Project, Map<string, Paragraph>>();
+const paragraphsByFile = new WeakMap<DocumentInfo, Map<string, Paragraph[]>>();
 function dataFor(source: Paragraph) {
   let cached = sentenceData.get(source);
   if (!cached || cached.raw !== source.raw) { cached = { raw: source.raw, sentences: splitSentences(source.raw) }; sentenceData.set(source, cached); }
   return cached;
+}
+
+function normalizedSentences(source: Paragraph, context?: TexContext) {
+  const cached = dataFor(source);
+  if (cached.context !== context) { cached.context = context; cached.normalized = undefined; }
+  return cached.normalized ??= cached.sentences.map(sentence => normalize(readable(resolveTexReferences(
+    expandTexMacros(sentence.renderRaw ?? sentence.raw, context?.macros), context?.references,
+  ))));
+}
+
+function quoteIndices(sentences: string[], quote: string) {
+  const needle = normalize(quote);
+  const start = needle ? sentences.join('').indexOf(needle) : -1;
+  if (start < 0) return [];
+  let offset = 0;
+  return sentences.flatMap((value, i) => {
+    const included = offset < start + needle.length && offset + value.length > start;
+    offset += value.length;
+    return included ? [i] : [];
+  });
 }
 
 export function matchSelection(paragraphs: Paragraph[], quote: string, candidates?: Set<string>): Paragraph {
@@ -32,7 +53,17 @@ export function matchSelection(paragraphs: Paragraph[], quote: string, candidate
 }
 
 export function findCommentParagraph(doc: DocumentInfo, comment: ReviewComment) {
-  const paragraphs = doc.paragraphs.filter(paragraph => paragraph.file === comment.file);
+  let files = paragraphsByFile.get(doc);
+  if (!files) {
+    files = new Map();
+    for (const paragraph of doc.paragraphs) {
+      const existing = files.get(paragraph.file);
+      if (existing) existing.push(paragraph);
+      else files.set(paragraph.file, [paragraph]);
+    }
+    paragraphsByFile.set(doc, files);
+  }
+  const paragraphs = files.get(comment.file) ?? [];
   const inline = paragraphs.find(paragraph => paragraph.line <= comment.line && comment.line <= paragraph.endLine);
   if (inline) return inline;
   const next = paragraphs.find(paragraph => paragraph.line > comment.line);
@@ -40,6 +71,38 @@ export function findCommentParagraph(doc: DocumentInfo, comment: ReviewComment) 
   if (!quote || (next && normalize(next.text).includes(quote))) return next;
   const matches = paragraphs.filter(paragraph => normalize(paragraph.text).includes(quote));
   return matches.length === 1 ? matches[0] : next;
+}
+
+export function indexCommentHighlights(doc: DocumentInfo, comments: ReviewComment[], includePdf: boolean) {
+  const byParagraph = new Map<string, { sentences: string[]; marked: Set<number> }>();
+  for (const comment of comments) {
+    const paragraph = findCommentParagraph(doc, comment);
+    if (!paragraph) continue;
+    const sentences = normalizedSentences(paragraph, doc.tex);
+    const indices = quoteIndices(sentences, comment.quote);
+    let entry = byParagraph.get(paragraph.id);
+    if (!entry) { entry = { sentences, marked: new Set() }; byParagraph.set(paragraph.id, entry); }
+    for (const index of indices.length ? indices : sentences.keys()) entry.marked.add(index);
+  }
+
+  const masks = new Map<string, string>();
+  const pdfQuotes = new Set<string>();
+  for (const [id, { sentences, marked }] of byParagraph) {
+    masks.set(id, sentences.map((_, index) => marked.has(index) ? '1' : '0').join(''));
+    if (includePdf) for (const index of marked) {
+      if (sentences[index].length >= 3) pdfQuotes.add(sentences[index]);
+    }
+  }
+  // With only PDF text available, repeated sentences cannot be mapped to a unique source.
+  if (pdfQuotes.size) {
+    const seen = new Set<string>();
+    for (const paragraph of doc.paragraphs) for (const sentence of normalizedSentences(paragraph, doc.tex)) {
+      if (!pdfQuotes.has(sentence)) continue;
+      if (seen.has(sentence)) pdfQuotes.delete(sentence);
+      else seen.add(sentence);
+    }
+  }
+  return { masks, pdfQuotes };
 }
 
 export function findCounterpart(source: Paragraph, other: Paragraph[], alignments: Alignment[]): Pick<SelectionResult, 'target' | 'match'> {
@@ -57,21 +120,11 @@ export function findCounterpart(source: Paragraph, other: Paragraph[], alignment
 export function resolveSelection(source: Paragraph, other: Paragraph[], alignments: Alignment[], request: SelectionRequest, location: SelectionResult['location'] = 'paragraph', context?: TexContext): SelectionResult {
     const counterpart = findCounterpart(source, other, alignments);
     const cached = dataFor(source);
-    if (cached.context !== context) { cached.context = context; cached.normalized = undefined; }
     const textOf = (raw: string) => readable(resolveTexReferences(expandTexMacros(raw, context?.macros), context?.references));
     const sourceSentences = cached.sentences;
     let indices = request.sentenceIndices;
     if (indices && (!indices.length || indices.some(i => !Number.isInteger(i) || i < 0 || i >= sourceSentences.length))) throw new Error('文を選び直してください。');
-    if (!indices) {
-      const text = cached.normalized ??= sourceSentences.map(s => normalize(textOf(s.renderRaw ?? s.raw)));
-      const needle = normalize(request.quote);
-      const start = needle ? text.join('').indexOf(needle) : -1;
-      let offset = 0;
-      indices = text.flatMap((value, i) => {
-        const included = start >= 0 && offset < start + needle.length && offset + value.length > start;
-        offset += value.length; return included ? [i] : [];
-      });
-    }
+    if (!indices) indices = quoteIndices(normalizedSentences(source, context), request.quote);
     if (counterpart.target && (cached.target !== counterpart.target || cached.targetRaw !== counterpart.target.raw)) {
       cached.target = counterpart.target; cached.targetRaw = counterpart.target.raw;
       cached.pairs = alignSentences(source.raw, counterpart.target.raw);

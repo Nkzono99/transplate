@@ -5,7 +5,7 @@ import { loadPdf } from './pdf-runtime';
 import { useNearViewport } from './use-near-viewport';
 import type { SelectionRequest, SelectionResult, Language, SentenceMatch, PdfSource, PdfKeyboardCommand } from '../shared/types';
 import { TexContent } from './TexContent';
-import { pickPdfSentence, findPdfQuote, quoteScore, type TextBox } from './pdf-selection';
+import { pickPdfSentence, findPdfQuote, findPdfCommentBoxes, quoteScore, type TextBox } from './pdf-selection';
 import { mouseFlips, revealSentence, selectionContainsPoint, type InteractionSettings } from '../shared/interaction';
 import './pdf-text-layer.css';
 
@@ -14,22 +14,33 @@ type Select = (request: SelectionRequest) => Promise<SelectionResult | undefined
 interface Mark { key: string; page: number; boxes: TextBox[]; request: SelectionRequest }
 interface Flip extends Mark { paragraphId: string; targetLanguage: Language; sentences: SentenceMatch[] }
 const noFlips: Flip[] = [];
+const noBoxes: TextBox[] = [];
 
-const Page = memo(function Page({ document, number, scale, initialSize, language, resetKey, mouseMode, onComment, onSelect, flips, toggleFlip, restoreFlip, mark, onMark }: {
+const Page = memo(function Page({ document, number, scale, initialSize, language, resetKey, mouseMode, onComment, onSelect, commentQuotes, flips, toggleFlip, restoreFlip, mark, onMark }: {
   document: PDFDocumentProxy; number: number; scale: number; initialSize: { width: number; height: number }; language: Language;
   resetKey: number; mouseMode: InteractionSettings['mouse']; onComment: Comment; onSelect: Select;
+  commentQuotes?: ReadonlySet<string>;
   flips: Flip[]; toggleFlip: (entry: Flip) => void; restoreFlip: (key: string) => void;
   mark?: Mark; onMark: (mark: Mark) => void;
 }) {
   const { host, near: visible } = useNearViewport<HTMLDivElement>('700px');
   const canvas = useRef<HTMLCanvasElement>(null);
   const layer = useRef<HTMLDivElement>(null);
+  const layerReady = useRef(false);
+  const latestQuotes = useRef(commentQuotes);
+  latestQuotes.current = commentQuotes;
+  const [commentBoxes, setCommentBoxes] = useState(noBoxes);
+  const updateCommentBoxes = useCallback((quotes?: ReadonlySet<string>) => {
+    setCommentBoxes(layerReady.current && layer.current && host.current && quotes?.size
+      ? findPdfCommentBoxes(layer.current, host.current, quotes, scale) : noBoxes);
+  }, [host, scale]);
   const shifted = useRef(false);
   const [dimensions, setDimensions] = useState(initialSize);
   const size = { width: dimensions.width * scale, height: dimensions.height * scale };
   const [error, setError] = useState('');
   const requestVersion = useRef(0);
   useEffect(() => { requestVersion.current++; }, [resetKey]);
+  useEffect(() => updateCommentBoxes(commentQuotes), [commentQuotes, updateCommentBoxes]);
   useEffect(() => {
     if (!visible) return;
     let disposed = false; let task: RenderTask | undefined; let text: TextLayer | undefined; let loadedPage: PDFPageProxy | undefined;
@@ -48,13 +59,15 @@ const Page = memo(function Page({ document, number, scale, initialSize, language
       target.style.setProperty('--total-scale-factor', String(scale));
       text = new TextLayer({ textContentSource: page.streamTextContent(), container: target, viewport });
       await Promise.all([task.promise, text.render()]);
+      if (!disposed) { layerReady.current = true; updateCommentBoxes(latestQuotes.current); }
     }).catch(err => { if (!disposed && err.name !== 'RenderingCancelledException' && err.name !== 'AbortException') setError(err.message); });
     return () => {
-      disposed = true; task?.cancel(); text?.cancel();
+      disposed = true; layerReady.current = false; task?.cancel(); text?.cancel();
+      setCommentBoxes(noBoxes);
       surface.width = 0; surface.height = 0; target.replaceChildren();
       void (task?.promise ?? Promise.resolve()).catch(() => {}).finally(() => loadedPage?.cleanup());
     };
-  }, [document, number, scale, visible]);
+  }, [document, number, scale, visible, updateCommentBoxes]);
 
   async function select(event: React.MouseEvent<HTMLDivElement>, right = false) {
     if (!right && event.button !== 0) return;
@@ -86,6 +99,7 @@ const Page = memo(function Page({ document, number, scale, initialSize, language
   return <div ref={host} className="pdf-page" data-page={number} style={size}
     onMouseDown={event => { shifted.current = event.shiftKey; if (event.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={event => void select(event)} onContextMenu={event => { if (mouseMode !== 'shift-flip') void select(event, true); }}>
     {visible && <><canvas ref={canvas} width={0} height={0} style={size} /><div ref={layer} className="textLayer" /></>}
+    {visible && commentBoxes.map((box, i) => <div key={i} className="pdf-comment-mark" style={{ left: box.x * scale, top: box.y * scale, width: box.width * scale, height: box.height * scale }} />)}
     {visible && mark?.boxes.map((box, i) => <div key={`selected:${i}`} className="pdf-selection-mark" style={{ left: box.x * scale, top: box.y * scale, width: box.width * scale, height: box.height * scale }} />)}
     {visible && flips.map(entry => {
       const first = entry.boxes[0];
@@ -114,7 +128,10 @@ const Page = memo(function Page({ document, number, scale, initialSize, language
   </div>;
 });
 
-export const PdfViewer = memo(function PdfViewer({ data, language, scale, resetKey, mouseMode, keyboardCommand, onComment, onSelect, onError }: { data: PdfSource; language: Language; scale: number; resetKey: number; mouseMode: InteractionSettings['mouse']; keyboardCommand?: PdfKeyboardCommand; onComment: Comment; onSelect: Select; onError: (error: string) => void }) {
+export const PdfViewer = memo(function PdfViewer({ data, language, scale, resetKey, mouseMode, commentQuotes, keyboardCommand, onComment, onSelect, onError }: {
+  data: PdfSource; language: Language; scale: number; resetKey: number; mouseMode: InteractionSettings['mouse'];
+  commentQuotes?: ReadonlySet<string>; keyboardCommand?: PdfKeyboardCommand; onComment: Comment; onSelect: Select; onError: (error: string) => void;
+}) {
   const stack = useRef<HTMLDivElement>(null);
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null);
   const [initialSize, setInitialSize] = useState({ width: 595, height: 842 });
@@ -204,5 +221,5 @@ export const PdfViewer = memo(function PdfViewer({ data, language, scale, resetK
     return () => { disposed = true; void task.destroy().catch(() => {}); };
   }, [data]);
   if (!document) return <div className="loading">PDF を読み込んでいます…</div>;
-  return <div ref={stack} className="pdf-stack">{Array.from({ length: document.numPages }, (_, i) => <Page key={i} document={document} number={i + 1} initialSize={initialSize} language={language} scale={scale} resetKey={resetKey} mouseMode={mouseMode} onComment={onComment} onSelect={onSelect} flips={pageFlips.get(i + 1) ?? noFlips} toggleFlip={toggleFlip} restoreFlip={restoreFlip} mark={mark?.page === i + 1 ? mark : undefined} onMark={setMark} />)}</div>;
+  return <div ref={stack} className="pdf-stack">{Array.from({ length: document.numPages }, (_, i) => <Page key={i} document={document} number={i + 1} initialSize={initialSize} language={language} scale={scale} resetKey={resetKey} mouseMode={mouseMode} onComment={onComment} onSelect={onSelect} commentQuotes={commentQuotes} flips={pageFlips.get(i + 1) ?? noFlips} toggleFlip={toggleFlip} restoreFlip={restoreFlip} mark={mark?.page === i + 1 ? mark : undefined} onMark={setMark} />)}</div>;
 });

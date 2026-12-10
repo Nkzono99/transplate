@@ -259,10 +259,20 @@ try {
   assert.match(await sentence(0).innerText(), /We examine/);
   assert.match(await window.locator('.source-quote p').innerText(), /^本研究では/);
   assert.ok(!(await window.locator('.source-quote p').innerText()).includes('We examine'));
-  await window.getByLabel('添削コメント', { exact: true }).fill('境界条件を比較する目的を、冒頭で具体的に述べてください。');
-  await window.getByRole('button', { name: 'コメントを追加', exact: true }).click();
+  const japaneseComposer = window.getByLabel('添削コメント', { exact: true });
+  await japaneseComposer.fill('境界条件を比較する目的を、冒頭で具体的に述べてください。');
+  await japaneseComposer.press('Control+Enter');
   await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === '');
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
   await window.getByRole('status').waitFor();
+  await sentence(0).and(window.locator('.sentence-commented')).waitFor();
+  assert.equal(await sentence(1).and(window.locator('.sentence-commented')).count(), 0);
+  await window.mouse.move(8, 8);
+  await window.keyboard.press('ArrowDown');
+  await sentence(1).and(window.locator('[data-selected="true"]')).waitFor();
+  assert.equal(await sentence(1).evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
+  await window.keyboard.press('ArrowUp');
+  await sentence(0).and(window.locator('[data-selected="true"]')).waitFor();
   await checkFloatingComment(sentence, reader);
   const japanese = await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8');
   assert.ok(japanese.includes('%> 境界条件を比較する目的を'));
@@ -288,6 +298,7 @@ try {
   assert.equal(await window.locator('.pdf-sentence-flip').count(), 0);
   await reader.press('ArrowDown');
   await window.waitForFunction(() => document.querySelector('.source-quote p')?.textContent.startsWith('We compare enlarging') && document.querySelectorAll('.pdf-selection-mark').length >= 2);
+  assert.equal(await window.locator('.pdf-selection-mark').first().evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
   await reader.press('Tab');
   await window.locator('.pdf-sentence-flip').waitFor();
   assert.match(await window.locator('.pdf-flip-text').innerText(), /^計算領域を広げる/);
@@ -345,6 +356,8 @@ try {
   await screenshot('artifacts/review-en-pdf.png');
   await window.getByRole('button', { name: 'コメントを追加', exact: true }).click();
   await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === '');
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
+  await window.locator('.pdf-comment-mark').first().waitFor();
   await window.waitForFunction(() => !document.querySelector('.busy-bar'));
   const english = await readFile(path.join(root, 'manuscript/en/sections/abstract.tex'), 'utf8');
   assert.ok(english.includes('%> State which boundary conditions are compared.'));
@@ -697,6 +710,7 @@ async function checkFloatingComment(sentence, reader) {
   for (const key of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(restored[key] - bounds[key]) <= 4, `${key}: ${restored[key]} / ${bounds[key]}`);
   await reopened.input.press('Control+Enter');
   await reopened.popup.getByRole('status').filter({ hasText: '日本語の TeX にコメントを保存しました' }).waitFor();
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.getParentWindow())?.close());
   assert.equal(await mainInput.inputValue(), '');
 }
