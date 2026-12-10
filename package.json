@@ -10,7 +10,9 @@
     "build": "tsc --noEmit && vite build && node scripts/build-electron.mjs",
     "start": "electron .",
     "test": "tsx --test tests/*.test.ts",
+    "test:all": "tsx --test tests/*.test.ts tests/integration/*.test.ts",
     "test:desktop": "node scripts/smoke.mjs",
+    "test:desktop:full": "node scripts/smoke.mjs --full",
     "package": "npm run build && node scripts/package.mjs",
     "package:dir": "npm run build && node scripts/package.mjs --dir",
     "icons:build": "node scripts/build-icons.mjs"

@@ -23,21 +23,15 @@ GUI の配色は **Night Owl Light (No Italics)** を基にしています。白
 
 Electron + React + TypeScript、PDF.js、KaTeX で構成しています。PDF.js と worker はローカルに同梱し、PDF は表示範囲の周辺だけ描画します。選択時に TeX を再ビルドせず、読み込んだ原稿から対訳を探します。SyncTeX があればページ単位で原稿の探索範囲を絞ります。本文プレビューと対訳欄の数式には KaTeX を使い、完全な組版は TeX から生成した PDF で確認します。
 
-```powershell
-npm run build
-npm test
-npm run test:desktop
-# パッケージ版でも同じ操作を確認
-node scripts/smoke.mjs --packaged release/win-unpacked/Transplate.exe
-```
+| コマンド | 実行する場面と確認内容 |
+| --- | --- |
+| `npm test` | 普段の開発。原稿保存、選択ファイルのみのコミット、TeX・PDF 処理、更新制御など。 |
+| `npm run build` | 型チェックと本番ビルド。ローカルの GUI 検証前にも実行。 |
+| `npm run test:desktop` | GUI の主要操作を変えたとき。本文と PDF で文の対訳を表示し、添削を元言語の TeX に保存。 |
+| `npm run test:all` | Git の Push・Pull を変えたときやリリース時。`npm test` の範囲に一時的な bare リポジトリとの同期を追加。 |
+| `npm run test:desktop:full` | リリース時や詳しい挙動を確認するとき。入力設定、図や数式、下書きの復元、差分表示とコミットも確認。 |
 
-- 原稿保存のテスト: 保存先言語、BOM / CRLF、コメント削除、外部編集の検知、日英対応、既存コメント、曖昧な選択。
-- Git の統合テスト: 一時的な bare remote を使った Commit・Push・Pull、別のステージ済みファイルを含めないこと。
-- デスクトップの操作試験: クリック反転トグル、反転しないコメント、文単位の Shift＋クリック・Esc、短い対訳の幅保持、数式と単位、図の埋込み、プロジェクト切替時の下書き保持、両言語への添削保存、差分表示、Commit。
-
-操作試験は一時プロジェクトを使い、画面画像を `artifacts/` に保存します。試験用 PDF は PDF ライブラリで生成しています。実際の TeX コンパイルはこの自動試験の対象外です。
-
-自動テストに加え、Windows のパッケージ版で GUI 操作を検証します。更新制御は、二重実行、通信失敗、設定の切替、終了時の適用条件も検証します。
+GUI 検証は一時プロジェクトと生成した PDF を使います。詳細検証の画面画像は `artifacts/` に保存します。Windows のリリース CI は `npm run test:desktop:full -- --packaged release/win-unpacked/Transplate.exe` でパッケージ版を検証します。
 
 入力・対訳切替時は本文と数式の描画を再利用します。PDFページ・図は表示範囲の前後だけ描画し、画面外の画像とテキスト層を解放します。メモリ・レスポンスの計測方法と改善前後の数値は [性能の計測](performance.md) にまとめています。
 

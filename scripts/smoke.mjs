@@ -8,15 +8,373 @@ import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
+const packagedIndex = process.argv.indexOf('--packaged');
+const packaged = packagedIndex === -1 ? undefined : path.resolve(process.argv[packagedIndex + 1]);
+const full = !!packaged || process.argv.includes('--full');
+
 const base = await mkdtemp(path.join(os.tmpdir(), 'transplate-desktop-'));
 const root = path.join(base, 'sample-paper');
 await cp('examples/demo-paper', root, { recursive: true });
-const secondRoot = path.join(base, 'second-paper');
-await cp('examples/demo-paper', secondRoot, { recursive: true });
-await writeFile(path.join(secondRoot, 'paper.toml'), (await readFile(path.join(secondRoot, 'paper.toml'), 'utf8')).replace('Boundary conditions in particle simulations', 'Second manuscript project'));
-await mkdir(path.join(root, 'figures'), { recursive: true });
-await writeFile(path.join(root, 'manuscript/preview-numbers.tex'), '\\newcommand{\\previewCurrent}{4.5}\n');
-const previewSource = String.raw`\section{Preview checks}\label{sec:preview}
+if (full) await preparePreview();
+await mkdir(path.join(root, 'build/en'), { recursive: true });
+const pdf = await PDFDocument.create();
+const page = pdf.addPage([595, 842]);
+const font = await pdf.embedFont(StandardFonts.TimesRoman);
+page.drawText('Boundary conditions in particle simulations', { x: 50, y: 770, size: 21, font, color: rgb(.15, .18, .13) });
+page.drawText('Abstract', { x: 50, y: 712, size: 16, font });
+const lines = [
+  'We examine the effect of boundary conditions on the results of particle simulations.',
+  'We compare enlarging the computational domain with incorporating the response',
+  'outside the domain into the boundary conditions. The latter approach reproduces',
+  'the reference solution in a smaller domain.',
+];
+lines.forEach((text, i) => page.drawText(text, { x: 50, y: 675 - i * 20, size: 12, font }));
+page.drawText('Introduction', { x: 50, y: 535, size: 16, font });
+page.drawText('Particle simulations use fine grids to resolve small structures.', { x: 50, y: 500, size: 12, font });
+page.drawText('However, electric fields that affect particle motion also extend beyond the computational domain.', { x: 50, y: 480, size: 12, font });
+const continuation = pdf.addPage([595, 842]);
+continuation.drawText('Conditions imposed at the domain boundary can therefore affect the results.', { x: 50, y: 770, size: 12, font });
+continuation.drawText('Enlarging the domain reduces boundary effects but increases the computational cost.', { x: 50, y: 675, size: 12, font });
+continuation.drawText('We ask whether incorporating the external response into the boundary conditions', { x: 50, y: 655, size: 12, font });
+continuation.drawText('can provide the required accuracy in a smaller domain.', { x: 50, y: 635, size: 12, font });
+await writeFile(path.join(root, 'build/en/main.pdf'), await pdf.save());
+const git = args => execFileSync('git', args, { cwd: root, windowsHide: true, encoding: 'utf8' });
+if (full) {
+  await mkdir('artifacts', { recursive: true });
+  git(['init']);
+  git(['config', 'user.name', 'Desktop test']);
+  git(['config', 'user.email', 'desktop@example.invalid']);
+  git(['add', '.']);
+  git(['commit', '-m', 'initial']);
+}
+const env = { ...process.env, TRANSPLATE_PROJECT: root, TRANSPLATE_SMOKE: '1' };
+delete env.ELECTRON_RUN_AS_NODE;
+delete env.TRANSPLATE_DEV_URL;
+const app = await electron.launch({ executablePath: packaged ?? electronPath, args: [...(packaged ? [] : ['.']), `--user-data-dir=${path.join(base, 'user-data')}`, '--disable-features=CalculateNativeWinOcclusion'], env, timeout: 30000 });
+const errors = [];
+let window;
+async function screenshot(file) {
+  // capturePage requests a frame itself; hidden Electron windows can suspend rAF.
+  await window.evaluate(async () => { await document.fonts.ready; });
+  const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString('base64'));
+  await writeFile(file, Buffer.from(png, 'base64'));
+}
+async function setCommentFocus(enabled) {
+  await window.getByRole('button', { name: '設定と更新', exact: true }).click();
+  const settings = window.getByRole('dialog', { name: '設定と更新' });
+  const toggle = settings.getByRole('switch', { name: '文の選択後にコメント欄へフォーカス', exact: true });
+  if (await toggle.isChecked() !== enabled) await toggle.click();
+  await window.waitForFunction(expected => localStorage.getItem('transplate.focusCommentOnSelect') === String(expected), enabled);
+  await settings.getByRole('button', { name: '設定を閉じる' }).click();
+}
+async function setMouseMode(mode) {
+  await window.getByRole('button', { name: '設定と更新', exact: true }).click();
+  const settings = window.getByRole('dialog', { name: '設定と更新' });
+  await settings.getByLabel('マウス操作', { exact: true }).selectOption(mode);
+  await window.waitForFunction(mode => JSON.parse(localStorage.getItem('transplate.interaction')).mouse === mode, mode);
+  await settings.getByRole('button', { name: '設定を閉じる' }).click();
+}
+try {
+  window = await app.firstWindow();
+  await window.setViewportSize({ width: 1480, height: 900 });
+  window.setDefaultTimeout(15000);
+  window.on('pageerror', error => errors.push(error.message));
+  window.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await window.getByRole('heading', { name: 'Boundary conditions in particle simulations', exact: true }).first().waitFor();
+  const header = window.locator('.app-header');
+  await header.getByRole('group', { name: '原稿の表示形式' }).getByRole('button', { name: '本文', exact: true }).click();
+  const zoom = header.getByRole('group', { name: '表示倍率' });
+  await zoom.getByRole('button', { name: '拡大', exact: true }).click();
+  await window.waitForFunction(() => Math.round(parseFloat(document.querySelector('.paper')?.style.getPropertyValue('--reader-scale')) * 100) === 115);
+  await zoom.getByRole('button', { name: '縮小', exact: true }).click();
+  const sentence = index => window.locator('[data-paragraph]').first().locator(`[data-sentence="${index}"]`);
+  const reader = window.getByRole('region', { name: '原稿の選択操作', exact: true });
+  if (full) await checkTextInteractions(sentence, reader);
+  else await sentence(0).click({ button: 'right' });
+  await window.locator('.sentence-flipped').waitFor();
+  assert.match(await sentence(0).innerText(), /We examine/);
+  const sourceQuote = await window.locator('.source-quote p').innerText();
+  assert.match(sourceQuote, /^本研究では/);
+  assert.ok(!sourceQuote.includes('We examine'));
+  const composer = window.getByLabel('添削コメント', { exact: true });
+  await composer.fill('境界条件を比較する目的を、冒頭で具体的に述べてください。');
+  await composer.press('Control+Enter');
+  await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === '');
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
+  await window.getByRole('status').waitFor();
+  await sentence(0).and(window.locator('.sentence-commented')).waitFor();
+  assert.equal(await sentence(1).and(window.locator('.sentence-commented')).count(), 0);
+  await window.mouse.move(8, 8);
+  await window.keyboard.press('ArrowDown');
+  await sentence(1).and(window.locator('[data-selected="true"]')).waitFor();
+  assert.equal(await sentence(1).evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
+  await window.keyboard.press('ArrowUp');
+  await sentence(0).and(window.locator('[data-selected="true"]')).waitFor();
+  await checkFloatingComment(sentence, reader);
+  const japanese = await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8');
+  assert.ok(japanese.includes('%> 境界条件を比較する目的を'));
+  assert.ok(japanese.includes('%> 別ウィンドウから記入したコメント。'));
+  if (full) await screenshot('artifacts/review-ja.png');
+  // Switch to the actual selectable PDF and select English while viewing the Japanese counterpart.
+  await window.getByRole('button', { name: 'EN English', exact: true }).click();
+  await window.getByRole('button', { name: 'PDF', exact: true }).click();
+  const text = window.locator('.textLayer span').filter({ hasText: 'We examine the effect' }).first();
+  if (full) await checkPdfInteractions(text, reader);
+  else await text.click({ button: 'right' });
+  await window.locator('.pdf-sentence-flip').waitFor();
+  assert.match(await window.locator('.pdf-flip-text').innerText(), /^本研究では/);
+  await window.getByLabel('添削コメント', { exact: true }).fill('State which boundary conditions are compared.');
+  if (full) await screenshot('artifacts/review-en-pdf.png');
+  await window.getByRole('button', { name: 'コメントを追加', exact: true }).click();
+  await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === '');
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
+  await window.locator('.pdf-comment-mark').first().waitFor();
+  await window.waitForFunction(() => !document.querySelector('.busy-bar'));
+  const english = await readFile(path.join(root, 'manuscript/en/sections/abstract.tex'), 'utf8');
+  assert.ok(english.includes('%> State which boundary conditions are compared.'));
+  assert.equal(await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8'), japanese);
+  if (full) {
+    await checkGitReview();
+    await checkPreview(reader);
+    await checkDraftsAndSettings(reader);
+  }
+  await checkReaderFonts(sentence);
+  await checkGitHubPicker();
+  assert.deepEqual(errors, []);
+  console.log(full ? 'Full desktop checks passed.' : 'Desktop smoke passed: text and PDF review, floating comments, and comment saves.');
+  if (full) console.log('Screenshots: artifacts/review-ja.png, artifacts/review-en-pdf.png, artifacts/preview-figures.png, artifacts/update-settings.png');
+  console.log(`Temporary project: ${root}`);
+} catch (error) {
+  if (window) console.error('Desktop state:', await window.evaluate(() => ({ viewport: [innerWidth, innerHeight] })), await window.locator('.error-banner').allTextContents(), await window.locator('.source-quote p').allTextContents(), 'PDF flips:', await window.locator('.pdf-sentence-flip').count(), errors);
+  throw error;
+} finally { await app.close(); }
+
+async function checkReaderFonts(sentence) {
+  await window.getByRole('button', { name: 'JA 日本語', exact: true }).click();
+  await window.getByRole('button', { name: '本文', exact: true }).click();
+  await sentence(0).click({ button: 'right' });
+  const flipped = sentence(0).locator('.sentence-translated-content');
+  await flipped.waitFor();
+  const paper = window.locator('.paper.manuscript-prose');
+  const fontFamily = locator => locator.evaluate(node => getComputedStyle(node).fontFamily);
+  const original = await fontFamily(paper);
+  const settings = window.getByRole('dialog', { name: '設定と更新' });
+  const settingsButton = window.getByRole('button', { name: '設定と更新', exact: true });
+  await settingsButton.click();
+  const japanese = settings.getByLabel('日本語の本文フォント');
+  const english = settings.getByLabel('英語の本文フォント');
+  await english.selectOption('cambria');
+  assert.equal(await fontFamily(paper), original);
+  assert.match(await fontFamily(flipped), /^Cambria[, ]/);
+  assert.match(await fontFamily(window.locator('.translation-card')), /^Cambria[, ]/);
+  const hasNoto = await japanese.locator('option[value="noto-serif"]').isEnabled();
+  if (hasNoto) {
+    await japanese.selectOption('noto-serif');
+    assert.match(await fontFamily(paper), /^"?Noto Serif JP/);
+    assert.equal(await paper.evaluate(node => getComputedStyle(node).fontWeight), '500');
+    assert.match(await fontFamily(flipped), /^Cambria[, ]/);
+  }
+  await settings.getByRole('button', { name: '設定を閉じる' }).click();
+  await window.getByRole('button', { name: 'EN English', exact: true }).click();
+  assert.match(await fontFamily(paper), /^Cambria[, ]/);
+  await window.reload();
+  await settingsButton.click();
+  assert.equal(await english.inputValue(), 'cambria');
+  assert.equal(await japanese.inputValue(), hasNoto ? 'noto-serif' : 'default');
+  await settings.getByRole('button', { name: '設定を閉じる' }).click();
+}
+
+async function checkGitHubPicker() {
+  const source = path.join(base, 'git-source');
+  const saveIn = path.join(base, 'clones');
+  const repo = 'review-team/paper-picker';
+  const remote = `https://github.com/${repo}.git`;
+  await cp('examples/demo-paper', source, { recursive: true });
+  await mkdir(saveIn);
+  const sourceGit = args => execFileSync('git', args, { cwd: source, windowsHide: true, encoding: 'utf8' });
+  sourceGit(['init']);
+  sourceGit(['add', '.']);
+  sourceGit(['-c', 'user.name=Clone test', '-c', 'user.email=clone@example.invalid', 'commit', '-m', 'Sample paper']);
+  await app.evaluate(({ ipcMain, dialog }, fixture) => {
+    ipcMain.removeHandler('project:github-repositories');
+    let requested = false;
+    ipcMain.handle('project:github-repositories', () => {
+      if (requested) return { status: 'signed-out' };
+      requested = true;
+      return { status: 'ready', account: 'reviewer', repositories: [
+        { name: fixture.repo, visibility: 'private' }, { name: 'reviewer/another', visibility: 'public' },
+      ] };
+    });
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [fixture.saveIn] });
+    // The clone uses a real Git process and an exact local URL rewrite in this test app only.
+    process.env.GIT_CONFIG_COUNT = '1';
+    process.env.GIT_CONFIG_KEY_0 = `url.${fixture.sourceURL}.insteadOf`;
+    process.env.GIT_CONFIG_VALUE_0 = fixture.remote;
+  }, { repo, remote, saveIn, sourceURL: pathToFileURL(source).href });
+
+  const open = window.getByRole('button', { name: 'GitHub からクローン', exact: true });
+  const picker = window.getByRole('dialog', { name: 'GitHub からクローン' });
+  const submit = picker.getByRole('button', { name: 'クローンして開く' });
+  await open.click();
+  await picker.getByText('@reviewer のリポジトリ', { exact: true }).waitFor();
+  await picker.getByRole('searchbox', { name: 'リポジトリを検索' }).fill('picker');
+  const list = picker.getByRole('listbox', { name: 'リポジトリ一覧' });
+  assert.deepEqual(await list.getByRole('option').allTextContents(), [`${repo} · 非公開`]);
+  await list.selectOption(repo);
+  await submit.click();
+  await picker.waitFor({ state: 'hidden' });
+  const cloned = path.join(saveIn, 'paper-picker');
+  const cloneGit = args => execFileSync('git', args, { cwd: cloned, windowsHide: true, encoding: 'utf8' });
+  assert.equal(cloneGit(['config', '--get', 'remote.origin.url']).trim(), remote);
+  assert.match(cloneGit(['config', '--local', '--get-all', 'credential.https://github.com.helper']), /!gh auth git-credential/);
+  assert.ok((await readFile(path.join(cloned, 'paper.toml'), 'utf8')).includes('[paper]'));
+
+  await open.click();
+  await picker.getByRole('status').filter({ hasText: 'gh auth login' }).waitFor();
+  await picker.getByLabel('リポジトリ URL', { exact: true }).fill(remote);
+  assert.equal(await submit.isEnabled(), true);
+  await picker.getByRole('button', { name: '閉じる', exact: true }).click();
+  await checkReadingMode(source, cloned, sourceGit);
+}
+
+async function checkReadingMode(source, cloned, sourceGit) {
+  await window.emulateMedia({ reducedMotion: 'no-preference' });
+  await window.getByRole('button', { name: '設定と更新', exact: true }).click();
+  const settings = window.getByRole('dialog', { name: '設定と更新' });
+  const toggle = settings.getByRole('switch', { name: '読了モード（実験的）' });
+  assert.equal(await toggle.isChecked(), false);
+  await toggle.check();
+  await settings.getByRole('button', { name: '設定を閉じる' }).click();
+  const reader = window.getByRole('region', { name: '原稿の選択操作' });
+  const japanese = window.getByRole('button', { name: 'JA 日本語', exact: true });
+  const english = window.getByRole('button', { name: 'EN English', exact: true });
+  const paragraph = window.locator('[data-paragraph]').first();
+  const sentence = index => paragraph.locator(`[data-sentence="${index}"]`);
+  const unread = () => paragraph.locator('.sentence-unread').evaluateAll(nodes => nodes.map(node => Number(node.dataset.sentence)));
+  async function markCurrent(index) {
+    await reader.press('Space');
+    await paragraph.locator(`[data-sentence="${index}"].sentence-unread`).waitFor({ state: 'detached' });
+  }
+  async function mark(index, flip = false) {
+    await sentence(index).click({ button: flip ? 'right' : 'left' });
+    await markCurrent(index);
+  }
+  assert.deepEqual(await unread(), [0, 1, 2]);
+  await mark(0, true);
+  assert.deepEqual(await unread(), [1, 2]);
+  await paragraph.locator('[data-sentence="1"][data-selected="true"]').waitFor();
+  assert.equal(await paragraph.evaluate(node => node.getAnimations().some(animation => animation.id === 'paragraph-reading-complete')), false);
+  await english.click();
+  assert.deepEqual(await unread(), [0, 1, 2]);
+  await mark(0);
+  await japanese.click();
+  assert.deepEqual(await unread(), [1, 2]);
+  await mark(1);
+  await paragraph.locator('[data-sentence="2"][data-selected="true"]').waitFor();
+  const gauge = window.locator('.outline button').filter({ hasText: '要旨' }).locator('.reading-gauge');
+  await Promise.all([
+    gauge.and(window.locator('[data-celebrating="true"]')).waitFor({ state: 'attached' }),
+    window.waitForFunction(() => document.querySelector('[data-paragraph]')?.getAnimations().some(animation => animation.id === 'paragraph-reading-complete'), undefined, { polling: 25 }),
+    markCurrent(2),
+  ]);
+  await window.locator('[data-paragraph]').nth(1).locator('[data-sentence="0"][data-selected="true"]').waitFor();
+  assert.equal(await gauge.locator('progress').evaluate(node => node.value), 3);
+  await app.evaluate(async ({ app }, root) => { process.env.TRANSPLATE_PROJECT = root; return app.getPath('userData'); }, cloned);
+  await window.reload();
+  await gauge.locator('progress[value="3"][max="3"]').waitFor({ state: 'attached' });
+  assert.equal(await gauge.getAttribute('data-celebrating'), 'false');
+  assert.equal(await paragraph.evaluate(node => node.getAnimations().some(animation => animation.id === 'paragraph-reading-complete')), false);
+  await sentence(1).click();
+  await reader.press('Shift+Space');
+  await paragraph.locator('[data-sentence="1"][data-selected="true"].sentence-unread').waitFor();
+  assert.deepEqual(await unread(), [1]);
+  await markCurrent(1);
+  await gauge.locator('progress[value="3"][max="3"]').waitFor({ state: 'attached' });
+
+  const file = path.join(source, 'manuscript/sections/abstract.tex');
+  const before = await readFile(file, 'utf8');
+  await writeFile(file, before.replace('本研究では、', '比較対象を先に定義する。\n本研究では、')
+    .replace('計算領域を広げる方法と、', '計算領域を段階的に広げる方法と、'));
+  sourceGit(['add', 'manuscript/sections/abstract.tex']);
+  sourceGit(['-c', 'user.name=Clone test', '-c', 'user.email=clone@example.invalid', 'commit', '-m', 'Revise one sentence and insert another']);
+  await window.getByRole('button', { name: 'Pull', exact: true }).click();
+  await paragraph.getByText('比較対象を先に定義する。', { exact: true }).waitFor();
+  assert.deepEqual(await unread(), [0, 2]);
+  await gauge.locator('progress[value="2"][max="4"]').waitFor({ state: 'attached' });
+  const outsideSection = window.locator('[data-paragraph]').nth(1).locator('[data-sentence="0"]');
+  await outsideSection.click();
+  await reader.press('Space');
+  await outsideSection.evaluate(node => {
+    if (node.classList.contains('sentence-unread')) throw new Error('The other section must have one read sentence');
+  });
+  await gauge.click({ button: 'right' });
+  await window.getByRole('menu', { name: '章・節の読了操作' }).getByRole('menuitem', { name: 'この章・節を未読に戻す' }).click();
+  await gauge.locator('progress[value="0"][max="4"]').waitFor({ state: 'attached' });
+  assert.deepEqual(await unread(), [0, 1, 2, 3]);
+  assert.ok(!(await outsideSection.getAttribute('class')).includes('sentence-unread'));
+  await english.click();
+  assert.deepEqual(await unread(), [1, 2]);
+}
+
+async function checkFloatingComment(sentence, reader) {
+  const mainInput = window.getByLabel('添削コメント', { exact: true });
+  const draft = '別ウィンドウから記入したコメント。';
+  const detach = window.getByRole('button', { name: '添削コメントを別ウィンドウで開く' });
+  assert.equal(app.windows().length, 1, 'The comment editor starts docked');
+  await mainInput.fill(draft);
+  async function openEditor() {
+    const [popup] = await Promise.all([app.waitForEvent('window', { timeout: 10000 }), detach.click()]);
+    popup.setDefaultTimeout(15000);
+    popup.on('pageerror', error => errors.push(error.message));
+    const input = popup.getByLabel('添削コメント', { exact: true });
+    assert.equal(await input.inputValue(), draft);
+    await popup.waitForFunction(() => getComputedStyle(document.querySelector('.floating-comment')).display === 'flex');
+    assert.equal(await mainInput.count(), 0, 'Only the detached editor should be editable');
+    return { popup, input };
+  }
+  const { popup, input } = await openEditor();
+  const nativePinned = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.getParentWindow())?.isAlwaysOnTop());
+  assert.equal(await nativePinned(), true);
+  const pin = popup.getByRole('button', { name: '最前面', exact: true });
+  await pin.click();
+  await popup.getByRole('button', { name: '最前面', exact: true, pressed: false }).waitFor();
+  assert.equal(await nativePinned(), false);
+  const bounds = await app.evaluate(({ BrowserWindow, screen }) => {
+    const child = BrowserWindow.getAllWindows().find(win => win.getParentWindow());
+    const work = screen.getDisplayMatching(child.getBounds()).workArea;
+    child.setBounds({ x: work.x + 20, y: work.y + 20, width: 344, height: 310 });
+    return child.getBounds();
+  });
+  await sentence(1).click();
+  await popup.waitForFunction(() => document.querySelector('.floating-comment-quote')?.textContent.startsWith('計算領域を広げる'));
+  assert.equal(await input.inputValue(), '');
+  await reader.press('ArrowRight');
+  await popup.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
+  await input.press('ArrowLeft');
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
+  await sentence(0).click();
+  assert.equal(await input.inputValue(), draft);
+  await reader.press('ArrowRight');
+  await input.press('Control+Shift+f');
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
+  assert.equal(await input.inputValue(), draft);
+  await popup.getByRole('button', { name: '右側に戻す', exact: true }).click();
+  assert.equal(await mainInput.inputValue(), draft);
+  assert.deepEqual(JSON.parse(await readFile(path.join(base, 'user-data', 'comment-window.json'), 'utf8')), bounds);
+  const reopened = await openEditor();
+  const restored = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.getParentWindow())?.getBounds());
+  for (const key of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(restored[key] - bounds[key]) <= 4, `${key}: ${restored[key]} / ${bounds[key]}`);
+  await reopened.input.press('Control+Enter');
+  await reopened.popup.getByRole('status').filter({ hasText: '日本語の TeX にコメントを保存しました' }).waitFor();
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.getParentWindow())?.close());
+  assert.equal(await mainInput.inputValue(), '');
+}
+
+async function preparePreview() {
+  await mkdir(path.join(root, 'figures'), { recursive: true });
+  await writeFile(path.join(root, 'manuscript/preview-numbers.tex'), '\\newcommand{\\previewCurrent}{4.5}\n');
+  const previewSource = String.raw`\section{Preview checks}\label{sec:preview}
 
 Prefix. The deliberately long original sentence occupies several lines of the paragraph so that a shorter translation should preserve the entire original footprint and every following character should keep its original position. The following sentence stays exactly here.
 
@@ -68,93 +426,31 @@ Unnumbered section text.
 \section{Appendix preview}
 Appendix section text.
 `;
-const previewTarget = previewSource.replace('The deliberately long original sentence occupies several lines of the paragraph so that a shorter translation should preserve the entire original footprint and every following character should keep its original position.', 'Short.').replace('A sample boundary response $x^2$.', 'Translated boundary caption $y^2$.').replace('A raster preview caption.', 'Translated raster caption.').replace('A second PDF caption sentence.', 'Second translated PDF caption.').replace('A second raster caption.', 'Second translated raster caption.')
+  const previewTarget = previewSource.replace('The deliberately long original sentence occupies several lines of the paragraph so that a shorter translation should preserve the entire original footprint and every following character should keep its original position.', 'Short.').replace('A sample boundary response $x^2$.', 'Translated boundary caption $y^2$.').replace('A raster preview caption.', 'Translated raster caption.').replace('A second PDF caption sentence.', 'Second translated PDF caption.').replace('A second raster caption.', 'Second translated raster caption.')
     .replace('基準の値', 'Baseline value').replace('内側の項目。', 'Nested item.').replace('最後の項目。', 'Final item.');
-await writeFile(path.join(root, 'manuscript/sections/preview-checks.tex'), previewSource);
-await writeFile(path.join(root, 'manuscript/en/sections/preview-checks.tex'), previewTarget);
-for (const language of ['ja','en']) {
-  const main = path.join(root, language === 'ja' ? 'manuscript/main.tex' : 'manuscript/en/main.tex');
-  const relative = language === 'ja' ? '' : '../';
-  const content = (await readFile(main,'utf8')).replace('\\begin{document}', `\\input{${relative}preview-numbers}\n\\graphicspath{{${relative}../figures/}}\n\\begin{document}`).replace('\\end{document}', '\\input{sections/preview-checks}\n\\end{document}');
-  await writeFile(main,content);
+  await writeFile(path.join(root, 'manuscript/sections/preview-checks.tex'), previewSource);
+  await writeFile(path.join(root, 'manuscript/en/sections/preview-checks.tex'), previewTarget);
+  for (const language of ['ja','en']) {
+    const main = path.join(root, language === 'ja' ? 'manuscript/main.tex' : 'manuscript/en/main.tex');
+    const relative = language === 'ja' ? '' : '../';
+    const content = (await readFile(main,'utf8')).replace('\\begin{document}', `\\input{${relative}preview-numbers}\n\\graphicspath{{${relative}../figures/}}\n\\begin{document}`).replace('\\end{document}', '\\input{sections/preview-checks}\n\\end{document}');
+    await writeFile(main,content);
+  }
+  await writeFile(path.join(root, 'figures/preview-image.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="90"><rect width="240" height="90" fill="#E3F1EF"/><rect x="20" y="20" width="80" height="50" rx="5" fill="#2AA298"/><path d="M110 45h35m-10-10 10 10-10 10" stroke="#403F53" fill="none" stroke-width="3"/><rect x="155" y="20" width="65" height="50" rx="5" fill="#994CC3"/></svg>');
+  const figure = await PDFDocument.create(); const figurePage = figure.addPage([400,180]);
+  figurePage.drawRectangle({x:20,y:30,width:120,height:120,color:rgb(.16,.63,.6)});
+  figurePage.drawLine({start:{x:160,y:90},end:{x:230,y:90},thickness:3,color:rgb(.25,.25,.32)});
+  figurePage.drawRectangle({x:250,y:30,width:120,height:120,color:rgb(.6,.3,.76)});
+  await writeFile(path.join(root,'figures/preview.pdf'),await figure.save());
 }
-await writeFile(path.join(root, 'figures/preview-image.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="90"><rect width="240" height="90" fill="#E3F1EF"/><rect x="20" y="20" width="80" height="50" rx="5" fill="#2AA298"/><path d="M110 45h35m-10-10 10 10-10 10" stroke="#403F53" fill="none" stroke-width="3"/><rect x="155" y="20" width="65" height="50" rx="5" fill="#994CC3"/></svg>');
-const figure = await PDFDocument.create(); const figurePage = figure.addPage([400,180]);
-figurePage.drawRectangle({x:20,y:30,width:120,height:120,color:rgb(.16,.63,.6)});
-figurePage.drawLine({start:{x:160,y:90},end:{x:230,y:90},thickness:3,color:rgb(.25,.25,.32)});
-figurePage.drawRectangle({x:250,y:30,width:120,height:120,color:rgb(.6,.3,.76)});
-await writeFile(path.join(root,'figures/preview.pdf'),await figure.save());
-await mkdir(path.join(root, 'build/en'), { recursive: true });
-await mkdir('artifacts', { recursive: true });
-const pdf = await PDFDocument.create();
-const page = pdf.addPage([595, 842]);
-const font = await pdf.embedFont(StandardFonts.TimesRoman);
-page.drawText('Boundary conditions in particle simulations', { x: 50, y: 770, size: 21, font, color: rgb(.15, .18, .13) });
-page.drawText('Abstract', { x: 50, y: 712, size: 16, font });
-const lines = [
-  'We examine the effect of boundary conditions on the results of particle simulations.',
-  'We compare enlarging the computational domain with incorporating the response',
-  'outside the domain into the boundary conditions. The latter approach reproduces',
-  'the reference solution in a smaller domain.',
-];
-lines.forEach((text, i) => page.drawText(text, { x: 50, y: 675 - i * 20, size: 12, font }));
-page.drawText('Introduction', { x: 50, y: 535, size: 16, font });
-page.drawText('Particle simulations use fine grids to resolve small structures.', { x: 50, y: 500, size: 12, font });
-page.drawText('However, electric fields that affect particle motion also extend beyond the computational domain.', { x: 50, y: 480, size: 12, font });
-const continuation = pdf.addPage([595, 842]);
-continuation.drawText('Conditions imposed at the domain boundary can therefore affect the results.', { x: 50, y: 770, size: 12, font });
-continuation.drawText('Enlarging the domain reduces boundary effects but increases the computational cost.', { x: 50, y: 675, size: 12, font });
-continuation.drawText('We ask whether incorporating the external response into the boundary conditions', { x: 50, y: 655, size: 12, font });
-continuation.drawText('can provide the required accuracy in a smaller domain.', { x: 50, y: 635, size: 12, font });
-await writeFile(path.join(root, 'build/en/main.pdf'), await pdf.save());
-const git = args => execFileSync('git', args, { cwd: root, windowsHide: true, encoding: 'utf8' });
-git(['init']); git(['config', 'user.name', 'Desktop test']); git(['config', 'user.email', 'desktop@example.invalid']);
-git(['add', '.']); git(['commit', '-m', 'initial']);
-const env = { ...process.env, TRANSPLATE_PROJECT: root, TRANSPLATE_SMOKE: '1' };
-delete env.ELECTRON_RUN_AS_NODE;
-delete env.TRANSPLATE_DEV_URL;
-const packaged = process.argv[2] === '--packaged' ? path.resolve(process.argv[3]) : undefined;
-const app = await electron.launch({ executablePath: packaged ?? electronPath, args: [...(packaged ? [] : ['.']), `--user-data-dir=${path.join(base, 'user-data')}`, '--disable-features=CalculateNativeWinOcclusion'], env, timeout: 30000 });
-const errors = [];
-let window;
-async function screenshot(file) {
-  // capturePage requests a frame itself; hidden Electron windows can suspend rAF.
-  await window.evaluate(async () => { await document.fonts.ready; });
-  const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString('base64'));
-  await writeFile(file, Buffer.from(png, 'base64'));
-}
-async function setCommentFocus(enabled) {
-  await window.getByRole('button', { name: '設定と更新', exact: true }).click();
-  const settings = window.getByRole('dialog', { name: '設定と更新' });
-  const toggle = settings.getByRole('switch', { name: '文の選択後にコメント欄へフォーカス', exact: true });
-  if (await toggle.isChecked() !== enabled) await toggle.click();
-  await window.waitForFunction(expected => localStorage.getItem('transplate.focusCommentOnSelect') === String(expected), enabled);
-  await settings.getByRole('button', { name: '設定を閉じる' }).click();
-}
-async function setMouseMode(mode) {
-  await window.getByRole('button', { name: '設定と更新', exact: true }).click();
-  const settings = window.getByRole('dialog', { name: '設定と更新' });
-  await settings.getByLabel('マウス操作', { exact: true }).selectOption(mode);
-  await window.waitForFunction(mode => JSON.parse(localStorage.getItem('transplate.interaction')).mouse === mode, mode);
-  await settings.getByRole('button', { name: '設定を閉じる' }).click();
-}
-try {
-  window = await app.firstWindow();
-  await window.setViewportSize({ width: 1480, height: 900 });
-  window.setDefaultTimeout(15000);
-  window.on('pageerror', error => errors.push(error.message));
-  window.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  await window.getByRole('heading', { name: 'Boundary conditions in particle simulations', exact: true }).first().waitFor();
-  // Select Japanese with a real Shift-drag, then save a comment.
-  await window.getByRole('button', { name: '本文', exact: true }).click();
+
+async function checkTextInteractions(sentence, reader) {
   const headingTexts = await window.locator('.paper h2').allTextContents();
   assert.ok(headingTexts.includes('1 はじめに'));
   assert.ok(headingTexts.includes('3.1 Nested preview'));
   assert.ok(headingTexts.includes('Unnumbered preview'));
   assert.ok(headingTexts.includes('A Appendix preview'));
   assert.match(await window.locator('.outline').innerText(), /3\.1\s*Nested preview/);
-  const sentence = index => window.locator('[data-paragraph]').first().locator(`[data-sentence="${index}"]`);
-  const reader = window.getByRole('region', { name: '原稿の選択操作', exact: true });
   await sentence(0).click();
   await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-selected') === 'true');
   assert.notEqual(await sentence(0).locator('.sentence-original').evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
@@ -255,34 +551,9 @@ try {
   await window.mouse.move(point.x + point.width - 1, point.y + point.height / 2, { steps: 12 });
   await window.mouse.up(); await window.keyboard.up('Shift');
   await window.getByLabel('添削コメント', { exact: true }).waitFor();
-  await window.locator('.sentence-flipped').waitFor();
-  assert.match(await sentence(0).innerText(), /We examine/);
-  assert.match(await window.locator('.source-quote p').innerText(), /^本研究では/);
-  assert.ok(!(await window.locator('.source-quote p').innerText()).includes('We examine'));
-  const japaneseComposer = window.getByLabel('添削コメント', { exact: true });
-  await japaneseComposer.fill('境界条件を比較する目的を、冒頭で具体的に述べてください。');
-  await japaneseComposer.press('Control+Enter');
-  await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === '');
-  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
-  await window.getByRole('status').waitFor();
-  await sentence(0).and(window.locator('.sentence-commented')).waitFor();
-  assert.equal(await sentence(1).and(window.locator('.sentence-commented')).count(), 0);
-  await window.mouse.move(8, 8);
-  await window.keyboard.press('ArrowDown');
-  await sentence(1).and(window.locator('[data-selected="true"]')).waitFor();
-  assert.equal(await sentence(1).evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
-  await window.keyboard.press('ArrowUp');
-  await sentence(0).and(window.locator('[data-selected="true"]')).waitFor();
-  await checkFloatingComment(sentence, reader);
-  const japanese = await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8');
-  assert.ok(japanese.includes('%> 境界条件を比較する目的を'));
-  assert.ok(japanese.includes('%> 別ウィンドウから記入したコメント。'));
-  await screenshot('artifacts/review-ja.png');
-  // Switch to the actual selectable PDF and select English while viewing the Japanese counterpart.
-  await window.getByRole('button', { name: 'EN English', exact: true }).click();
-  await window.getByRole('button', { name: 'PDF', exact: true }).click();
-  await window.locator('.textLayer span').filter({ hasText: 'We examine the effect' }).first().waitFor();
-  const text = window.locator('.textLayer span').filter({ hasText: 'We examine the effect' }).first();
+}
+
+async function checkPdfInteractions(text, reader) {
   await setCommentFocus(true);
   await text.click();
   await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
@@ -295,7 +566,6 @@ try {
   assert.ok(!(await window.locator('.pdf-flip-text').innerText()).includes('計算領域を広げる'));
   await window.locator('.pdf-flip-text').click({ button: 'right' });
   await window.waitForFunction(() => !document.querySelector('.pdf-sentence-flip'));
-  assert.equal(await window.locator('.pdf-sentence-flip').count(), 0);
   await reader.press('ArrowDown');
   await window.waitForFunction(() => document.querySelector('.source-quote p')?.textContent.startsWith('We compare enlarging') && document.querySelectorAll('.pdf-selection-mark').length >= 2);
   assert.equal(await window.locator('.pdf-selection-mark').first().evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
@@ -342,7 +612,6 @@ try {
   await window.waitForFunction(() => document.querySelectorAll('.pdf-sentence-flip').length === 1 && document.querySelector('.pdf-flip-text')?.textContent.startsWith('領域を十分に'));
   await window.keyboard.press('Escape');
   await window.waitForFunction(() => !document.querySelector('.pdf-sentence-flip'));
-  assert.equal(await window.locator('.pdf-sentence-flip').count(), 0);
   await text.scrollIntoViewIfNeeded();
   const box = await text.boundingBox(); assert.ok(box);
   await window.keyboard.down('Shift');
@@ -351,17 +620,9 @@ try {
   await window.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 15 });
   await window.mouse.up(); await window.keyboard.up('Shift');
   await window.getByLabel('添削コメント', { exact: true }).waitFor();
-  await window.locator('.pdf-sentence-flip').waitFor();
-  await window.getByLabel('添削コメント', { exact: true }).fill('State which boundary conditions are compared.');
-  await screenshot('artifacts/review-en-pdf.png');
-  await window.getByRole('button', { name: 'コメントを追加', exact: true }).click();
-  await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === '');
-  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
-  await window.locator('.pdf-comment-mark').first().waitFor();
-  await window.waitForFunction(() => !document.querySelector('.busy-bar'));
-  const english = await readFile(path.join(root, 'manuscript/en/sections/abstract.tex'), 'utf8');
-  assert.ok(english.includes('%> State which boundary conditions are compared.'));
-  assert.equal(await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8'), japanese);
+}
+
+async function checkGitReview() {
   // Review the real diff and commit through the GUI.
   await window.getByRole('button', { name: /Commit & Push/ }).click();
   await window.getByRole('button', { name: '選択ファイルの差分を見る', exact: true }).click();
@@ -371,6 +632,9 @@ try {
   await window.getByText('変更はすべてコミット済みです。', { exact: true }).waitFor();
   assert.match(git(['log', '-1', '--format=%s']), /review:/);
   await window.getByRole('button', { name: '閉じる', exact: true }).click();
+}
+
+async function checkPreview(reader) {
   // Macros, text units and both PDF/image figures render in the text preview.
   await window.getByRole('button', { name: 'JA 日本語', exact: true }).click();
   await window.getByRole('button', { name: '本文', exact: true }).click();
@@ -490,6 +754,12 @@ try {
   await window.locator('.document-scroll').evaluate((el, top) => { el.scrollTop = top; }, originalScroll);
   assert.equal(await layout.locator('[data-sentence="1"]').getAttribute('data-flipped'), 'true', 'Scrolling must retain the flipped sentence');
   await screenshot('artifacts/preview-figures.png');
+}
+
+async function checkDraftsAndSettings(reader) {
+  const secondRoot = path.join(base, 'second-paper');
+  await cp('examples/demo-paper', secondRoot, { recursive: true });
+  await writeFile(path.join(secondRoot, 'paper.toml'), (await readFile(path.join(secondRoot, 'paper.toml'), 'utf8')).replace('Boundary conditions in particle simulations', 'Second manuscript project'));
   // Project switching retains unsaved comments and the reader view independently.
   await window.getByLabel('添削コメント', { exact: true }).fill('First project draft, not saved.');
   // Even on a short display with long context, writing controls stay in place.
@@ -563,203 +833,4 @@ try {
   const selectedBeforeDisabledKeys = await window.locator('.source-quote p').innerText();
   await reader.press('ArrowDown');
   assert.equal(await window.locator('.source-quote p').innerText(), selectedBeforeDisabledKeys);
-  await checkReaderFonts(sentence);
-  await checkGitHubPicker();
-  assert.deepEqual(errors, []);
-  console.log(`Desktop smoke passed: click/Shift flipping, comment without flipping, stable sentence layout, math/units/macros, PDF/SVG figures, project switching with drafts, Git review workflow.\nArtifacts: artifacts/review-ja.png, artifacts/review-en-pdf.png, artifacts/preview-figures.png\nTemporary project: ${root}`);
-} catch (error) {
-  if (window) console.error('Desktop state:', await window.evaluate(() => ({ viewport: [innerWidth, innerHeight] })), await window.locator('.error-banner').allTextContents(), await window.locator('.source-quote p').allTextContents(), 'PDF flips:', await window.locator('.pdf-sentence-flip').count(), errors);
-  throw error;
-} finally { await app.close(); }
-
-async function checkReaderFonts(sentence) {
-  await window.getByRole('button', { name: 'JA 日本語', exact: true }).click();
-  await window.getByRole('button', { name: '本文', exact: true }).click();
-  await sentence(0).click({ button: 'right' });
-  const flipped = sentence(0).locator('.sentence-translated-content');
-  await flipped.waitFor();
-  const paper = window.locator('.paper.manuscript-prose');
-  const fontFamily = locator => locator.evaluate(node => getComputedStyle(node).fontFamily);
-  const original = await fontFamily(paper);
-  const settings = window.getByRole('dialog', { name: '設定と更新' });
-  const settingsButton = window.getByRole('button', { name: '設定と更新', exact: true });
-  await settingsButton.click();
-  const japanese = settings.getByLabel('日本語の本文フォント');
-  const english = settings.getByLabel('英語の本文フォント');
-  await english.selectOption('cambria');
-  assert.equal(await fontFamily(paper), original);
-  assert.match(await fontFamily(flipped), /^Cambria[, ]/);
-  assert.match(await fontFamily(window.locator('.translation-card')), /^Cambria[, ]/);
-  const hasNoto = await japanese.locator('option[value="noto-serif"]').isEnabled();
-  if (hasNoto) {
-    await japanese.selectOption('noto-serif');
-    assert.match(await fontFamily(paper), /^"?Noto Serif JP/);
-    assert.equal(await paper.evaluate(node => getComputedStyle(node).fontWeight), '500');
-    assert.match(await fontFamily(flipped), /^Cambria[, ]/);
-  }
-  await settings.getByRole('button', { name: '設定を閉じる' }).click();
-  await window.getByRole('button', { name: 'EN English', exact: true }).click();
-  assert.match(await fontFamily(paper), /^Cambria[, ]/);
-  await window.reload();
-  await settingsButton.click();
-  assert.equal(await english.inputValue(), 'cambria');
-  assert.equal(await japanese.inputValue(), hasNoto ? 'noto-serif' : 'default');
-  await settings.getByRole('button', { name: '設定を閉じる' }).click();
-}
-
-async function checkGitHubPicker() {
-  const source = path.join(base, 'git-source');
-  const saveIn = path.join(base, 'clones');
-  const repo = 'review-team/paper-picker';
-  const remote = `https://github.com/${repo}.git`;
-  await cp('examples/demo-paper', source, { recursive: true });
-  await mkdir(saveIn);
-  const sourceGit = args => execFileSync('git', args, { cwd: source, windowsHide: true, encoding: 'utf8' });
-  sourceGit(['init']);
-  sourceGit(['add', '.']);
-  sourceGit(['-c', 'user.name=Clone test', '-c', 'user.email=clone@example.invalid', 'commit', '-m', 'Sample paper']);
-  await app.evaluate(({ ipcMain, dialog }, fixture) => {
-    ipcMain.removeHandler('project:github-repositories');
-    let requested = false;
-    ipcMain.handle('project:github-repositories', () => {
-      if (requested) return { status: 'signed-out' };
-      requested = true;
-      return { status: 'ready', account: 'reviewer', repositories: [
-        { name: fixture.repo, visibility: 'private' }, { name: 'reviewer/another', visibility: 'public' },
-      ] };
-    });
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [fixture.saveIn] });
-    // The clone uses a real Git process and an exact local URL rewrite in this test app only.
-    process.env.GIT_CONFIG_COUNT = '1';
-    process.env.GIT_CONFIG_KEY_0 = `url.${fixture.sourceURL}.insteadOf`;
-    process.env.GIT_CONFIG_VALUE_0 = fixture.remote;
-  }, { repo, remote, saveIn, sourceURL: pathToFileURL(source).href });
-
-  const open = window.getByRole('button', { name: 'GitHub からクローン', exact: true });
-  const picker = window.getByRole('dialog', { name: 'GitHub からクローン' });
-  const submit = picker.getByRole('button', { name: 'クローンして開く' });
-  await open.click();
-  await picker.getByText('@reviewer のリポジトリ', { exact: true }).waitFor();
-  await picker.getByRole('searchbox', { name: 'リポジトリを検索' }).fill('picker');
-  const list = picker.getByRole('listbox', { name: 'リポジトリ一覧' });
-  assert.deepEqual(await list.getByRole('option').allTextContents(), [`${repo} · 非公開`]);
-  await list.selectOption(repo);
-  await submit.click();
-  await picker.waitFor({ state: 'hidden' });
-  const cloned = path.join(saveIn, 'paper-picker');
-  const cloneGit = args => execFileSync('git', args, { cwd: cloned, windowsHide: true, encoding: 'utf8' });
-  assert.equal(cloneGit(['config', '--get', 'remote.origin.url']).trim(), remote);
-  assert.match(cloneGit(['config', '--local', '--get-all', 'credential.https://github.com.helper']), /!gh auth git-credential/);
-  assert.ok((await readFile(path.join(cloned, 'paper.toml'), 'utf8')).includes('[paper]'));
-
-  await open.click();
-  await picker.getByRole('status').filter({ hasText: 'gh auth login' }).waitFor();
-  await picker.getByLabel('リポジトリ URL', { exact: true }).fill(remote);
-  assert.equal(await submit.isEnabled(), true);
-  await picker.getByRole('button', { name: '閉じる', exact: true }).click();
-  await checkReadingMode(source, cloned, sourceGit);
-}
-
-async function checkFloatingComment(sentence, reader) {
-  const mainInput = window.getByLabel('添削コメント', { exact: true });
-  const draft = '別ウィンドウから記入したコメント。';
-  const detach = window.getByRole('button', { name: '添削コメントを別ウィンドウで開く' });
-  assert.equal(app.windows().length, 1, 'The comment editor starts docked');
-  await mainInput.fill(draft);
-  async function openEditor() {
-    const [popup] = await Promise.all([app.waitForEvent('window', { timeout: 10000 }), detach.click()]);
-    popup.setDefaultTimeout(15000);
-    popup.on('pageerror', error => errors.push(error.message));
-    const input = popup.getByLabel('添削コメント', { exact: true });
-    assert.equal(await input.inputValue(), draft);
-    await popup.waitForFunction(() => getComputedStyle(document.querySelector('.floating-comment')).display === 'flex');
-    assert.equal(await mainInput.count(), 0, 'Only the detached editor should be editable');
-    return { popup, input };
-  }
-  const { popup, input } = await openEditor();
-  const nativePinned = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.getParentWindow())?.isAlwaysOnTop());
-  assert.equal(await nativePinned(), true);
-  const pin = popup.getByRole('button', { name: '最前面', exact: true });
-  await pin.click();
-  await popup.getByRole('button', { name: '最前面', exact: true, pressed: false }).waitFor();
-  assert.equal(await nativePinned(), false);
-  const bounds = await app.evaluate(({ BrowserWindow, screen }) => {
-    const child = BrowserWindow.getAllWindows().find(win => win.getParentWindow());
-    const work = screen.getDisplayMatching(child.getBounds()).workArea;
-    child.setBounds({ x: work.x + 20, y: work.y + 20, width: 344, height: 310 });
-    return child.getBounds();
-  });
-  await sentence(1).click();
-  await popup.waitForFunction(() => document.querySelector('.floating-comment-quote')?.textContent.startsWith('計算領域を広げる'));
-  assert.equal(await input.inputValue(), '');
-  await reader.press('ArrowRight');
-  await popup.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
-  await input.press('ArrowLeft');
-  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
-  await sentence(0).click();
-  assert.equal(await input.inputValue(), draft);
-  await reader.press('ArrowRight');
-  await input.press('Control+Shift+f');
-  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
-  assert.equal(await input.inputValue(), draft);
-  await popup.getByRole('button', { name: '右側に戻す', exact: true }).click();
-  assert.equal(await mainInput.inputValue(), draft);
-  assert.deepEqual(JSON.parse(await readFile(path.join(base, 'user-data', 'comment-window.json'), 'utf8')), bounds);
-  const reopened = await openEditor();
-  const restored = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.getParentWindow())?.getBounds());
-  for (const key of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(restored[key] - bounds[key]) <= 4, `${key}: ${restored[key]} / ${bounds[key]}`);
-  await reopened.input.press('Control+Enter');
-  await reopened.popup.getByRole('status').filter({ hasText: '日本語の TeX にコメントを保存しました' }).waitFor();
-  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.getParentWindow())?.close());
-  assert.equal(await mainInput.inputValue(), '');
-}
-
-async function checkReadingMode(source, cloned, sourceGit) {
-  await window.getByRole('button', { name: '設定と更新', exact: true }).click();
-  const settings = window.getByRole('dialog', { name: '設定と更新' });
-  const toggle = settings.getByRole('switch', { name: '読了モード（実験的）' });
-  assert.equal(await toggle.isChecked(), false);
-  await toggle.check();
-  await settings.getByRole('button', { name: '設定を閉じる' }).click();
-  const reader = window.getByRole('region', { name: '原稿の選択操作' });
-  const japanese = window.getByRole('button', { name: 'JA 日本語', exact: true });
-  const english = window.getByRole('button', { name: 'EN English', exact: true });
-  const paragraph = window.locator('[data-paragraph]').first();
-  const sentence = index => paragraph.locator(`[data-sentence="${index}"]`);
-  const unread = () => paragraph.locator('.sentence-unread').evaluateAll(nodes => nodes.map(node => Number(node.dataset.sentence)));
-  async function mark(index, flip = false) {
-    await sentence(index).click({ button: flip ? 'right' : 'left' });
-    await reader.press('Space');
-    await paragraph.locator(`[data-sentence="${index}"].sentence-unread`).waitFor({ state: 'detached' });
-  }
-  assert.deepEqual(await unread(), [0, 1, 2]);
-  await mark(0, true);
-  assert.deepEqual(await unread(), [1, 2]);
-  await english.click();
-  assert.deepEqual(await unread(), [0, 1, 2]);
-  await mark(0);
-  await japanese.click();
-  assert.deepEqual(await unread(), [1, 2]);
-  await mark(1);
-  const gauge = window.locator('.outline button').filter({ hasText: '要旨' }).locator('.reading-gauge');
-  await Promise.all([gauge.and(window.locator('[data-celebrating="true"]')).waitFor({ state: 'attached' }), mark(2)]);
-  assert.equal(await gauge.locator('progress').evaluate(node => node.value), 3);
-  await app.evaluate(async ({ app }, root) => { process.env.TRANSPLATE_PROJECT = root; return app.getPath('userData'); }, cloned);
-  await window.reload();
-  await gauge.locator('progress[value="3"][max="3"]').waitFor({ state: 'attached' });
-  assert.equal(await gauge.getAttribute('data-celebrating'), 'false');
-
-  const file = path.join(source, 'manuscript/sections/abstract.tex');
-  const before = await readFile(file, 'utf8');
-  await writeFile(file, before.replace('本研究では、', '比較対象を先に定義する。\n本研究では、')
-    .replace('計算領域を広げる方法と、', '計算領域を段階的に広げる方法と、'));
-  sourceGit(['add', 'manuscript/sections/abstract.tex']);
-  sourceGit(['-c', 'user.name=Clone test', '-c', 'user.email=clone@example.invalid', 'commit', '-m', 'Revise one sentence and insert another']);
-  await window.getByRole('button', { name: 'Pull', exact: true }).click();
-  await paragraph.getByText('比較対象を先に定義する。', { exact: true }).waitFor();
-  assert.deepEqual(await unread(), [0, 2]);
-  await gauge.locator('progress[value="2"][max="4"]').waitFor({ state: 'attached' });
-  await english.click();
-  assert.deepEqual(await unread(), [1, 2]);
 }
