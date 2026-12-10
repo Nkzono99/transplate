@@ -12,7 +12,7 @@ type Comment = (request: SelectionRequest, point: { x: number; y: number }) => v
 type Select = (request: SelectionRequest) => Promise<SelectionResult | undefined>;
 interface Flip { key: string; targetLanguage: Language; sentences: SentenceMatch[]; boxes: TextBox[] }
 
-const Page = memo(function Page({ document, number, scale, initialSize, language, resetKey, clickToFlip, onComment, onSelect }: { document: PDFDocumentProxy; number: number; scale: number; initialSize: { width: number; height: number }; language: Language; resetKey: number; clickToFlip: boolean; onComment: Comment; onSelect: Select }) {
+const Page = memo(function Page({ document, number, scale, initialSize, language, resetKey, clickToFlip, commentOnClick, onComment, onSelect }: { document: PDFDocumentProxy; number: number; scale: number; initialSize: { width: number; height: number }; language: Language; resetKey: number; clickToFlip: boolean; commentOnClick: boolean; onComment: Comment; onSelect: Select }) {
   const { host, near: visible } = useNearViewport<HTMLDivElement>('700px');
   const canvas = useRef<HTMLCanvasElement>(null);
   const layer = useRef<HTMLDivElement>(null);
@@ -61,12 +61,13 @@ const Page = memo(function Page({ document, number, scale, initialSize, language
       onComment({ language, quote: selection!.toString(), page: number }, { x: rect.left, y: rect.bottom });
       return;
     }
-    if (!modifier && !clickToFlip) return;
+    const flipping = modifier || clickToFlip;
+    if (!flipping && !commentOnClick) return;
     const picked = pickPdfSentence(layer.current!, host.current!, event.clientX, event.clientY, scale);
     if (!picked?.boxes.length) return;
     const version = ++requestVersion.current;
-    const result = await onSelect({ language, quote: picked.quote, page: number, x: picked.boxes[0].x, y: picked.boxes[0].y, interaction: 'flip' });
-    if (version !== requestVersion.current || !result?.target || !result.sentences.length) return;
+    const result = await onSelect({ language, quote: picked.quote, page: number, x: picked.boxes[0].x, y: picked.boxes[0].y, interaction: flipping ? 'flip' : undefined });
+    if (!flipping || version !== requestVersion.current || !result?.target || !result.sentences.length) return;
     const key = `${result.source.id}:${result.sentences.flatMap(match => match.sourceIndices).join(',')}`;
     setFlips(previous => previous.some(f => f.key === key) ? previous.filter(f => f.key !== key) : [...previous, { key, targetLanguage: result.target!.language, sentences: result.sentences, boxes: picked.boxes }]);
   }
@@ -94,7 +95,7 @@ const Page = memo(function Page({ document, number, scale, initialSize, language
   </div>;
 });
 
-export const PdfViewer = memo(function PdfViewer({ data, language, scale, resetKey, clickToFlip, onComment, onSelect, onError }: { data: PdfSource; language: Language; scale: number; resetKey: number; clickToFlip: boolean; onComment: Comment; onSelect: Select; onError: (error: string) => void }) {
+export const PdfViewer = memo(function PdfViewer({ data, language, scale, resetKey, clickToFlip, commentOnClick, onComment, onSelect, onError }: { data: PdfSource; language: Language; scale: number; resetKey: number; clickToFlip: boolean; commentOnClick: boolean; onComment: Comment; onSelect: Select; onError: (error: string) => void }) {
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null);
   const [initialSize, setInitialSize] = useState({ width: 595, height: 842 });
   useEffect(() => {
@@ -110,5 +111,5 @@ export const PdfViewer = memo(function PdfViewer({ data, language, scale, resetK
     return () => { disposed = true; void task.destroy().catch(() => {}); };
   }, [data]);
   if (!document) return <div className="loading">PDF を読み込んでいます…</div>;
-  return <div className="pdf-stack">{Array.from({ length: document.numPages }, (_, i) => <Page key={i} document={document} number={i + 1} initialSize={initialSize} language={language} scale={scale} resetKey={resetKey} clickToFlip={clickToFlip} onComment={onComment} onSelect={onSelect} />)}</div>;
+  return <div className="pdf-stack">{Array.from({ length: document.numPages }, (_, i) => <Page key={i} document={document} number={i + 1} initialSize={initialSize} language={language} scale={scale} resetKey={resetKey} clickToFlip={clickToFlip} commentOnClick={commentOnClick} onComment={onComment} onSelect={onSelect} />)}</div>;
 });

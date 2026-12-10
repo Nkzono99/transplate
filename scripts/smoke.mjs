@@ -85,6 +85,14 @@ async function screenshot(file) {
   const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString('base64'));
   await writeFile(file, Buffer.from(png, 'base64'));
 }
+async function setCommentFocus(enabled) {
+  await window.getByRole('button', { name: '設定と更新', exact: true }).click();
+  const settings = window.getByRole('dialog', { name: '設定と更新' });
+  const toggle = settings.getByRole('switch', { name: '文の選択後にコメント欄へフォーカス', exact: true });
+  if (await toggle.isChecked() !== enabled) await toggle.click();
+  await window.waitForFunction(expected => localStorage.getItem('transplate.focusCommentOnSelect') === String(expected), enabled);
+  await settings.getByRole('button', { name: '設定を閉じる' }).click();
+}
 try {
   window = await app.firstWindow();
   await window.setViewportSize({ width: 1480, height: 900 });
@@ -108,6 +116,7 @@ try {
   const sentence = index => window.locator('[data-paragraph]').first().locator(`[data-sentence="${index}"]`);
   await sentence(0).click({ modifiers: ['Shift'] });
   await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-flipped') === 'true');
+  assert.notEqual(await window.evaluate(() => document.activeElement?.getAttribute('aria-label')), '添削コメント', 'Reading must retain focus when automatic comment focus is off');
   assert.match(await sentence(0).innerText(), /We examine/);
   assert.match(await sentence(1).innerText(), /計算領域/);
   await sentence(0).click({ modifiers: ['Shift'] });
@@ -129,6 +138,22 @@ try {
   await window.waitForFunction(() => !document.querySelector('.sentence-flipped'));
   await window.getByRole('button', { name: 'クリック反転', exact: true }).click();
   const first = window.locator('[data-paragraph] p').first();
+  // Comment focus is optional and supports a plain click without flipping.
+  await setCommentFocus(true);
+  await sentence(0).click();
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
+  assert.equal(await window.locator('.sentence-flipped').count(), 0);
+  assert.match(await window.locator('.source-quote p').innerText(), /^本研究では/);
+  await window.keyboard.type('Typing immediately after a sentence click.');
+  assert.equal(await window.getByLabel('添削コメント', { exact: true }).inputValue(), 'Typing immediately after a sentence click.');
+  await window.keyboard.press('Control+A'); await window.keyboard.press('Backspace');
+  await window.getByRole('button', { name: 'クリック反転', exact: true }).click();
+  await sentence(0).click();
+  await window.locator('.sentence-flipped').waitFor();
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
+  await window.keyboard.press('Escape');
+  await window.getByRole('button', { name: 'クリック反転', exact: true }).click();
+  await setCommentFocus(false);
   const point = await first.evaluate(element => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT); const node = walker.nextNode();
     const range = document.createRange(); range.setStart(node, 0); range.setEnd(node, 14);
@@ -170,8 +195,14 @@ try {
   await window.getByRole('button', { name: 'PDF', exact: true }).click();
   await window.locator('.textLayer span').filter({ hasText: 'We examine the effect' }).first().waitFor();
   const text = window.locator('.textLayer span').filter({ hasText: 'We examine the effect' }).first();
+  await setCommentFocus(true);
+  await text.click();
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
+  assert.equal(await window.locator('.pdf-sentence-flip').count(), 0);
   await text.click({ modifiers: ['Shift'] });
   await window.locator('.pdf-sentence-flip').waitFor();
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
+  await setCommentFocus(false);
   assert.match(await window.locator('.pdf-flip-text').innerText(), /^本研究では/);
   assert.ok(!(await window.locator('.pdf-flip-text').innerText()).includes('計算領域を広げる'));
   await window.locator('.pdf-flip-text').click({ modifiers: ['Shift'] });
@@ -303,6 +334,7 @@ try {
   // Restarting/reloading restores drafts and preferences without enabling update networking.
   await window.getByRole('button', { name: '設定と更新', exact: true }).click();
   const settings = window.getByRole('dialog', { name: '設定と更新' });
+  await settings.getByRole('switch', { name: '文の選択後にコメント欄へフォーカス', exact: true }).click();
   await settings.getByRole('switch', { name: 'バックグラウンドで自動更新' }).click();
   await window.waitForFunction(async () => (await window.transplate.updates()).background);
   assert.equal((await window.evaluate(() => window.transplate.updates())).phase, 'unsupported');
@@ -317,6 +349,7 @@ try {
   assert.ok(await window.locator('.project-title').isVisible(), 'project title must survive a short display');
   await window.getByRole('button', { name: '設定と更新', exact: true }).click();
   await window.getByRole('dialog', { name: '設定と更新' }).waitFor();
+  assert.equal(await window.getByRole('switch', { name: '文の選択後にコメント欄へフォーカス', exact: true }).isChecked(), true);
   await window.getByRole('button', { name: '設定を閉じる' }).click();
   assert.deepEqual(errors, []);
   console.log(`Desktop smoke passed: click/Shift flipping, comment without flipping, stable sentence layout, math/units/macros, PDF/SVG figures, project switching with drafts, Git review workflow.\nArtifacts: artifacts/review-ja.png, artifacts/review-en-pdf.png, artifacts/preview-figures.png\nTemporary project: ${root}`);

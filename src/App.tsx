@@ -34,6 +34,7 @@ export function App() {
   const [flips, setFlips] = useState<SentenceFlips>({});
   const [flipReset, setFlipReset] = useState(0);
   const [clickToFlip, setClickToFlip] = useState(() => (localStorage.getItem('transplate.clickToFlip') ?? localStorage.getItem('transpalate.clickToFlip')) === 'true');
+  const [focusCommentOnSelect, setFocusCommentOnSelect] = useState(() => localStorage.getItem('transplate.focusCommentOnSelect') === 'true');
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [projectPicker, setProjectPicker] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
@@ -158,6 +159,7 @@ export function App() {
   }, [project?.root, language, doc?.pdfTime, mode, assetVersion]);
 
   useEffect(() => { localStorage.setItem('transplate.clickToFlip', String(clickToFlip)); }, [clickToFlip]);
+  useEffect(() => { localStorage.setItem('transplate.focusCommentOnSelect', String(focusCommentOnSelect)); }, [focusCommentOnSelect]);
   useEffect(() => { if (api) api.recent().then(setRecentProjects).catch(() => {}); }, [project?.root]);
   useEffect(() => {
     if (scrollToRestore.current === null) return;
@@ -184,7 +186,7 @@ export function App() {
     setFlips(previous => Object.fromEntries(Object.entries(previous).filter(([id, entry]) => paragraphs.some(p => p.id === id && p.hash === entry.hash) && paragraphs.some(p => p.id === entry.targetId && p.hash === entry.targetHash))));
   }, [project]);
 
-  const choose = useCallback(async (request: SelectionRequest) => {
+  const choose = useCallback(async (request: SelectionRequest, focus = false) => {
     if (!api || busy) return;
     const id = ++sequence.current;
     try {
@@ -204,17 +206,20 @@ export function App() {
         });
       }
       if (request.interaction === 'flip') window.getSelection()?.removeAllRanges();
+      if (focus || focusCommentOnSelect) requestAnimationFrame(() => {
+        if (id === sequence.current && !document.querySelector('[role="dialog"]')) selectionInput.current?.focus({ preventScroll: true });
+      });
       return result;
     } catch (err) { if (id === sequence.current) setError((err as Error).message); }
-  }, [busy, project]);
+  }, [busy, project, focusCommentOnSelect]);
 
   const offerComment = useCallback((request: SelectionRequest, point: { x: number; y: number }) => {
+    if (focusCommentOnSelect) { void choose({ ...request, interaction: undefined }); return; }
     setCommentAction({ request: { ...request, interaction: undefined }, x: Math.min(window.innerWidth - 120, Math.max(10, point.x)), y: Math.min(window.innerHeight - 50, point.y + 7) });
-  }, []);
+  }, [focusCommentOnSelect, choose]);
   const beginComment = useCallback(async (request: SelectionRequest) => {
     setCommentAction(null);
-    const result = await choose({ ...request, interaction: undefined });
-    if (result) requestAnimationFrame(() => selectionInput.current?.focus());
+    await choose({ ...request, interaction: undefined }, true);
   }, [choose]);
   function onReaderSelect(event: React.MouseEvent<HTMLElement>) {
     const modifier = shifted.current || event.shiftKey;
@@ -242,6 +247,7 @@ export function App() {
     if (dragging && !modifier) {
       const rect = picked!.getRangeAt(0).getBoundingClientRect(); offerComment(request, { x: rect.left, y: rect.bottom });
     } else if (modifier || clickToFlip) void choose({ ...request, interaction: 'flip' });
+    else if (focusCommentOnSelect) void choose(request);
   }
 
   async function saveComment(body: string) {
@@ -328,7 +334,7 @@ export function App() {
 
         <section className="document-area">
           <div className="document-scroll" onScroll={() => setCommentAction(null)}>
-            {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}<button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button></div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} clickToFlip={clickToFlip} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
+            {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}<button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button></div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} clickToFlip={clickToFlip} commentOnClick={focusCommentOnSelect} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
               {mode === 'pdf' && <div className="build-banner"><FileText size={19} /><div><strong>まだ PDF がありません</strong><span>現在は本文プレビューです。TeX をビルドすると組版された PDF を表示します。</span></div><button className="button-outline" disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を作成しました'); })}>TeX をビルド</button></div>}
               <article className={`paper ${mode === 'tex' ? 'source-paper' : ''}`} style={{ '--reader-scale': zoom } as React.CSSProperties}
                 onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect}>
@@ -355,7 +361,7 @@ export function App() {
       </main>
     </>}
 
-    {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} />}
+    {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} />}
     {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setModal(null); }}><section className={`modal ${modal === 'git' ? 'git-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'clone' ? 'GitHub からクローン' : modal === 'git' ? 'Commit & Push' : '実行ログ'}><div className="modal-heading"><h2>{modal === 'clone' ? <><Github size={20} />GitHub からクローン</> : modal === 'git' ? <><GitCommitHorizontal size={21} />Commit & Push</> : '実行ログ'}</h2><button className="icon-button" aria-label="閉じる" disabled={!!busy} onClick={() => setModal(null)}><X size={18} /></button></div>
       {modal === 'clone' ? <><p>paperops で執筆したリポジトリを開きます。<br />保存先のフォルダーは次の画面で選択します。</p><label>リポジトリ URL<input autoFocus placeholder="https://github.com/owner/paper-name" value={cloneURL} onChange={e => setCloneURL(e.target.value)} /></label><p className="small muted">認証には、PC に設定済みの Git / SSH 認証を使います。</p><button className="button-dark full" disabled={!cloneURL.trim() || !!busy} onClick={() => void perform('クローン中', () => api!.clone(cloneURL.trim()), p => { if (p) { rememberView(); displayProject(p); } })}><ArrowDown size={15} />クローンして開く</button></> : modal === 'log' ? <pre className="log-output">{log || 'まだ実行ログはありません。'}</pre> : project && <><div className="git-summary"><GitBranch size={14} />{project.git.branch}<span>↑{project.git.ahead} 未 Push · ↓{project.git.behind}</span></div><p className="small muted">コミットするファイルを選択してください。添削のある原稿と、保存した対応情報が初期選択されます。</p><div className="file-list">{project.git.files.length ? project.git.files.map(f => <label key={f.path}><input type="checkbox" checked={pickedFiles.includes(f.path)} onChange={e => { setPickedFiles(current => e.target.checked ? [...current, f.path] : current.filter(p => p !== f.path)); setDiff(''); }} /><code>{f.status}</code><span>{f.path}</span></label>) : <div className="clean-tree"><Check size={16} />変更はすべてコミット済みです。</div>}</div><button className="quiet" disabled={!pickedFiles.length || !!busy} onClick={() => void perform('差分を取得', () => api!.diff(pickedFiles), setDiff)}><Code2 size={14} />選択ファイルの差分を見る</button>{diff && <pre className="diff-output">{diff}</pre>}<label>コミットメッセージ<input value={message} onChange={e => setMessage(e.target.value)} /></label><div className="git-buttons"><button className="button-outline" disabled={!pickedFiles.length || !message.trim() || !!busy} onClick={() => void perform('コミット中', () => api!.commit(message, pickedFiles), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setPickedFiles([]); setDiff(''); setNotice('コミットしました'); })}><GitCommitHorizontal size={15} />Commit</button><button className="button-dark" disabled={!project.git.remote || !!busy} onClick={() => void perform('Push 中', () => api!.push(), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('Push が完了しました'); })}><ArrowUp size={15} />Push{project.git.ahead > 0 && ` (${project.git.ahead})`}</button></div><div className="remote-label">{project.git.remote || 'リモートが未設定です。Git で origin を設定してください。'}</div></>}
     </section></div>}

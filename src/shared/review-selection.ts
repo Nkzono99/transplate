@@ -67,7 +67,8 @@ export function resolveSelection(source: Paragraph, other: Paragraph[], alignmen
     const sentences = counterpart.target ? cached.pairs!.filter(pair => pair.sourceIndices.some(i => indices!.includes(i))) : [];
     if (request.interaction === 'flip' && counterpart.target && !sentences.length) throw new Error('選択した文を特定できません。本文ビューで文をクリックしてください。');
     const selectedSource = sourceSentences.filter(sentence => indices!.includes(sentence.index)).map(sentence => readable(sentence.raw)).join(' ');
-    const quote = request.interaction === 'flip' && sentences.length ? sentences.map(pair => readable(pair.sourceRaw)).join(' ') : request.sentenceIndices && !normalize(source.text).includes(normalize(request.quote)) ? selectedSource : request.quote;
+    const requestedQuote = normalize(request.quote);
+    const quote = request.interaction === 'flip' && sentences.length ? sentences.map(pair => readable(pair.sourceRaw)).join(' ') : request.sentenceIndices && (!requestedQuote || !normalize(source.text).includes(requestedQuote)) ? selectedSource : request.quote;
     return { source, ...counterpart, quote: quote.slice(0, 8000), location, sentences };
 }
 

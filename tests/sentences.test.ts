@@ -50,6 +50,8 @@ test('flipping a Japanese sentence returns just its English counterpart and save
   assert.match(result.sentences[0].targetRaw, /^We compare/);
   assert.ok(!result.sentences[0].targetRaw.includes('We examine'));
   assert.match(result.quote, /^計算領域を広げる/);
+  const withoutFlip = await service.select({ language: 'ja', paragraphId: source.id, quote: '', sentenceIndices: [1] });
+  assert.equal(withoutFlip.quote, result.quote, 'Clicking to comment must retain the selected source sentence without requiring a flip');
   const saved = await service.comment({ paragraphId: result.source.id, expectedHash: result.source.hash, quote: result.quote, body: '比較対象を具体的に。' });
   assert.equal(saved.comments[0].language, 'ja');
   assert.equal(saved.comments[0].quote, result.quote);
