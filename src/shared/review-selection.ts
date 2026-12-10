@@ -1,4 +1,4 @@
-import type { Alignment, Paragraph, Project, SelectionRequest, SelectionResult, SentenceMatch, TexContext } from './types';
+import type { Alignment, DocumentInfo, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, SentenceMatch, TexContext } from './types';
 import { normalize, readable } from './manuscript-text';
 import { alignSentences, splitSentences, type Sentence } from './sentences';
 import { expandTexMacros, resolveTexReferences } from './tex';
@@ -31,18 +31,27 @@ export function matchSelection(paragraphs: Paragraph[], quote: string, candidate
   throw new Error('選択範囲を TeX の段落へ特定できません。本文ビューで選択し直してください。');
 }
 
-export function findCounterpart(source: Paragraph, other: Paragraph[], alignments: Alignment[]): Pick<SelectionResult, 'target' | 'candidates' | 'match'> {
-  const options = (key: string) => [...other.filter(p => p.key === key), ...other.filter(p => p.key !== key)];
+export function findCommentParagraph(doc: DocumentInfo, comment: ReviewComment) {
+  const paragraphs = doc.paragraphs.filter(paragraph => paragraph.file === comment.file);
+  const inline = paragraphs.find(paragraph => paragraph.line <= comment.line && comment.line <= paragraph.endLine);
+  if (inline) return inline;
+  const next = paragraphs.find(paragraph => paragraph.line > comment.line);
+  const quote = normalize(comment.quote);
+  if (!quote || (next && normalize(next.text).includes(quote))) return next;
+  const matches = paragraphs.filter(paragraph => normalize(paragraph.text).includes(quote));
+  return matches.length === 1 ? matches[0] : next;
+}
+
+export function findCounterpart(source: Paragraph, other: Paragraph[], alignments: Alignment[]): Pick<SelectionResult, 'target' | 'match'> {
   const saved = alignments.find(a => (a.source === source.id && a.sourceHash === source.hash) || (a.target === source.id && a.targetHash === source.hash));
   if (saved) {
     const target = other.find(p => p.id === (saved.source === source.id ? saved.target : saved.source) && p.hash === (saved.source === source.id ? saved.targetHash : saved.sourceHash));
-    if (target) return { target, candidates: options(target.key), match: 'confirmed' };
+    if (target) return { target, match: 'confirmed' };
   }
   const marked = source.marker && other.filter(p => p.marker === source.marker);
-  if (marked && marked.length === 1) return { target: marked[0], candidates: options(marked[0].key), match: 'marker' };
-  const candidates = other.filter(p => p.key === source.key);
-  const target = candidates.find(p => p.ordinal === source.ordinal);
-  return { target, candidates: options(source.key), match: target ? 'estimated' : 'none' };
+  if (marked && marked.length === 1) return { target: marked[0], match: 'marker' };
+  const target = other.find(p => p.key === source.key && p.ordinal === source.ordinal);
+  return { target, match: target ? 'estimated' : 'none' };
 }
 
 export function resolveSelection(source: Paragraph, other: Paragraph[], alignments: Alignment[], request: SelectionRequest, location: SelectionResult['location'] = 'paragraph', context?: TexContext): SelectionResult {

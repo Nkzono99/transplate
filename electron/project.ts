@@ -6,7 +6,7 @@ import { gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { run } from './process';
 import { parse } from 'smol-toml';
-import type { Alignment, CommentRequest, FigureRequest, FigureAsset, Language, Project, SelectionRequest, SelectionResult } from '../src/shared/types';
+import type { Alignment, CommentRequest, FigureRequest, FigureAsset, Language, Project, PullResult, SelectionRequest, SelectionResult } from '../src/shared/types';
 import { hash, inside, matchSelection, portable, readManuscript } from './manuscript';
 import * as repository from './git';
 import { resolveSelection } from '../src/shared/review-selection';
@@ -14,6 +14,7 @@ import { loadTexContext } from './tex-context';
 import { auxReferences } from './math-numbering';
 import { readable } from '../src/shared/manuscript-text';
 import { expandTexMacros, resolveTexReferences } from '../src/shared/tex';
+import { changedSentenceKeys } from '../src/shared/reading-progress';
 
 const exists = async (file: string) => stat(file).then(() => true, () => false);
 function languageCheck(language: string): asserts language is Language { if (language !== 'ja' && language !== 'en') throw new Error('言語が不正です。'); }
@@ -287,7 +288,18 @@ export class ProjectService {
     return { project: await this.refresh(), output: output.slice(-20000) };
   }
 
-  async pull() { const output = await repository.pull(this.root); return { project: await this.refresh(), output }; }
+  async pull(): Promise<PullResult> {
+    // Read the working tree again in case another editor committed changes since the last reload.
+    // A missing or invalid manuscript may itself be repaired by the incoming commit.
+    const before = await this.refresh(false).catch(() => undefined);
+    const output = await repository.pull(this.root);
+    const project = await this.refresh();
+    const changedSentences = before && {
+      ja: changedSentenceKeys(before.documents.ja, project.documents.ja),
+      en: changedSentenceKeys(before.documents.en, project.documents.en),
+    };
+    return { project, output, changedSentences };
+  }
   async commit(message: string, files: string[]) { const output = await repository.commit(this.root, message, files); return { project: await this.refresh(), output }; }
   async push() { const output = await repository.push(this.root); return { project: await this.refresh(), output }; }
   async diff(files: string[]) {

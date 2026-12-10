@@ -67,16 +67,22 @@ export function useReadingProgress(project: Project | null, language: Language, 
     return () => clearTimeout(timer);
   }, [celebration]);
 
-  function markRead(selection: SelectionResult | null) {
-    if (!root || !index || !summary || selection?.source.language !== language) return false;
+  function selectedKeys(selection: SelectionResult | null) {
+    if (!root || !index || !summary || selection?.source.language !== language) return;
     const paragraph = index.byParagraph.get(selection.source.id);
-    if (!paragraph || paragraph.hash !== selection.source.hash) return false;
+    if (!paragraph || paragraph.hash !== selection.source.hash) return;
     const keys = (selection.selectedIndices ?? selection.sentences.flatMap(match => match.sourceIndices)).flatMap(i => paragraph.keys[i] ?? []);
-    if (!keys.length) return false;
+    if (keys.length) return { root, paragraph, paragraphId: selection.source.id, keys };
+  }
+
+  function markRead(selection: SelectionResult | null) {
+    const selected = selectedKeys(selection);
+    if (!selected || !summary) return;
+    const { root, paragraph, paragraphId, keys } = selected;
     const latest = current.current.get(root) ?? emptyReadMarks;
     const next = new Set(latest[language]);
     const added = new Set(keys.filter(key => !next.has(key)));
-    if (!added.size) return true;
+    if (!added.size) return { completedParagraph: undefined };
     for (const key of added) next.add(key);
     update(root, { ...latest, [language]: next });
     const headings = new Set(paragraph.headings.filter(id => {
@@ -85,8 +91,34 @@ export function useReadingProgress(project: Project | null, language: Language, 
     }));
     const all = summary.read < summary.total && summary.read + added.size === summary.total;
     if (all || headings.size) setCelebration({ root, language, headings, all });
-    return true;
+    const completedParagraph = paragraph.keys.every(key => key === undefined || next.has(key)) ? paragraphId : undefined;
+    return { completedParagraph };
   }
 
-  return { summary, markRead, celebration: enabled && celebration?.root === root && celebration?.language === language ? celebration : undefined };
+  function markUnread(selection: SelectionResult | null) {
+    const selected = selectedKeys(selection);
+    if (!selected) return;
+    const latest = current.current.get(selected.root) ?? emptyReadMarks;
+    const next = new Set(latest[language]);
+    for (const key of selected.keys) next.delete(key);
+    if (next.size !== latest[language].size) update(selected.root, { ...latest, [language]: next });
+    return selected.paragraphId;
+  }
+
+  function resetSection(headingId: string) {
+    if (!root || !index || !summary?.sections.get(headingId)?.read) return [];
+    const latest = current.current.get(root) ?? emptyReadMarks;
+    const next = new Set(latest[language]);
+    const changed: string[] = [];
+    for (const [id, paragraph] of index.byParagraph) {
+      if (!paragraph.headings.includes(headingId)) continue;
+      const before = next.size;
+      for (const key of paragraph.keys) if (key !== undefined) next.delete(key);
+      if (next.size !== before) changed.push(id);
+    }
+    if (changed.length) update(root, { ...latest, [language]: next });
+    return changed;
+  }
+
+  return { summary, markRead, markUnread, resetSection, celebration: enabled && celebration?.root === root && celebration?.language === language ? celebration : undefined };
 }

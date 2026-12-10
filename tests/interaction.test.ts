@@ -17,3 +17,10 @@ test('shortcuts normalize physical keys and reject unsafe or duplicate persisted
   assert.deepEqual(readInteraction('{"flip":"ArrowUp"}'), defaultInteraction);
   assert.equal(readInteraction('{"mouse":"left-flip","focus":"Alt+KeyC"}').focus, 'Alt+KeyC');
 });
+
+test('the new flag shortcut preserves older profiles that use F for another action', () => {
+  const older = readInteraction('{"flip":"KeyF"}');
+  assert.equal(older.flip, 'KeyF');
+  assert.equal(older.flag, '');
+  assert.equal(readInteraction('{"flag":"KeyG"}').flag, 'KeyG');
+});

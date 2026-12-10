@@ -4,9 +4,14 @@ import { readable } from './manuscript-text';
 
 export type ReadMarks = Record<Language, ReadonlySet<string>>;
 export type ReadingCount = { read: number; total: number };
-export type ReadingIndex = ReturnType<typeof indexReading>;
+export type ReadingIndex = {
+  keys: Set<string>;
+  byParagraph: Map<string, { hash: string; keys: (string | undefined)[]; headings: string[] }>;
+  totals: Map<string, number>;
+};
 const noMarks = new Set<string>();
 export const emptyReadMarks: ReadMarks = { ja: noMarks, en: noMarks };
+const indexes = new WeakMap<DocumentInfo, ReadingIndex>();
 
 function fingerprint(text: string) {
   let a = 0x811c9dc5, b = 0x9e3779b9;
@@ -19,9 +24,11 @@ function fingerprint(text: string) {
 }
 
 /** Use sentence content rather than paragraph IDs or line numbers, which can shift after Pull. */
-export function indexReading(doc: DocumentInfo) {
+export function indexReading(doc: DocumentInfo): ReadingIndex {
+  const cached = indexes.get(doc);
+  if (cached) return cached;
   const keys = new Set<string>();
-  const byParagraph = new Map<string, { hash: string; keys: (string | undefined)[]; headings: string[] }>();
+  const byParagraph: ReadingIndex['byParagraph'] = new Map();
   const groups = new Map<string, string[]>();
   const totals = new Map<string, number>();
   const occurrences = new Map<string, number>();
@@ -48,7 +55,36 @@ export function indexReading(doc: DocumentInfo) {
     });
     byParagraph.set(paragraph.id, { hash: paragraph.hash, keys: ids, headings });
   }
-  return { keys, byParagraph, totals };
+  const index = { keys, byParagraph, totals };
+  indexes.set(doc, index);
+  return index;
+}
+
+export function changedSentenceKeys(before: DocumentInfo, after: DocumentInfo) {
+  const previous = indexReading(before);
+  const next = indexReading(after);
+  const unmatched = new Map<string, number>();
+  // The middle part of the reading key fingerprints the sentence. Compare in the
+  // same file so that editing a pair marker alone does not color the sentence.
+  const contentKey = (file: string, key: string) => `${file}\0${key.split(':')[1]}`;
+  for (const paragraph of before.paragraphs) {
+    for (const key of previous.byParagraph.get(paragraph.id)?.keys ?? []) {
+      if (!key || next.keys.has(key)) continue;
+      const content = contentKey(paragraph.file, key);
+      unmatched.set(content, (unmatched.get(content) ?? 0) + 1);
+    }
+  }
+  const changes: string[] = [];
+  for (const paragraph of after.paragraphs) {
+    for (const key of next.byParagraph.get(paragraph.id)?.keys ?? []) {
+      if (!key || previous.keys.has(key)) continue;
+      const content = contentKey(paragraph.file, key);
+      const count = unmatched.get(content) ?? 0;
+      if (count) unmatched.set(content, count - 1);
+      else changes.push(key);
+    }
+  }
+  return changes;
 }
 
 export function pruneReadMarks(index: ReadingIndex, marks: ReadonlySet<string>): ReadonlySet<string> {

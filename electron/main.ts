@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { readFile, writeFile, stat, rename } from 'node:fs/promises';
@@ -15,6 +15,7 @@ import { cloneTarget, githubRepositories } from './github-repositories';
 protocol.registerSchemesAsPrivileged([{ scheme: 'transplate-pdf', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const guideUrl = 'https://github.com/Nkzono99/transplate/blob/main/docs/guide.md';
 const service = new ProjectService();
 const pdfSources = new PdfSources();
 let window: BrowserWindow;
@@ -80,7 +81,15 @@ if (primaryInstance) app.whenReady().then(async () => {
     { label: 'ファイル', submenu: [{ role: 'quit' }] },
     { label: '編集', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
     { label: '表示', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { role: 'resetZoom' }] },
-    { label: 'ヘルプ', submenu: [{ label: '更新を確認', click: () => { window.webContents.send('update:open'); void updates.check(); } }] },
+    { label: 'ヘルプ', submenu: [
+      { label: '使い方ガイド', click: () => {
+        void shell.openExternal(guideUrl).catch(() => {
+          dialog.showErrorBox('使い方ガイド', `ブラウザーで開けませんでした。\n${guideUrl}`);
+        });
+      } },
+      { type: 'separator' },
+      { label: '更新を確認', click: () => { window.webContents.send('update:open'); void updates.check(); } },
+    ] },
   ]));
   window = new BrowserWindow({ width: 1480, height: 960, minWidth: 1020, minHeight: 680, backgroundColor: '#FBFBFB', title: 'Transplate', icon: path.join(here, process.platform === 'win32' ? '../dist/app-icon.ico' : '../dist/app-icon.png'), show: !process.env.TRANSPLATE_SMOKE, webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: process.env.TRANSPLATE_SMOKE !== '1' } });
   const commentWindow = attachCommentWindow(window, path.join(app.getPath('userData'), 'comment-window.json'), process.env.TRANSPLATE_SMOKE === '1');
@@ -130,7 +139,6 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle('review:select', request => service.select(request));
   handle('review:comment', request => service.comment(request), true);
   handle('review:remove', id => service.removeComment(id), true);
-  handle('review:align', (source, target) => service.align(source, target), true);
   handle('project:build', language => service.build(language), true);
   handle('git:pull', () => service.pull(), true);
   handle('git:commit', (message, files) => service.commit(message, files), true);

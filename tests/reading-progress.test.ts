@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { indexReading, pruneReadMarks, summarizeReading } from '../src/shared/reading-progress';
+import { changedSentenceKeys, indexReading, pruneReadMarks, summarizeReading } from '../src/shared/reading-progress';
 import type { DocumentInfo, Paragraph } from '../src/shared/types';
 
 function manuscript(lines: Array<[string, string, string]>): DocumentInfo {
@@ -38,4 +38,16 @@ test('identical occurrences can be read individually', () => {
   const index = indexReading(manuscript([['a', 'section', 'No data. No data.']]));
   const first = index.byParagraph.get('a')!.keys[0]!;
   assert.equal(summarizeReading(index, new Set([first])).masks.get('a'), '10');
+});
+
+test('Pull marks changed and additional sentences and skips text under renamed pair IDs', () => {
+  const before = manuscript([['a', 'chapter', 'Context. The domain is small. Repeated.']]);
+  before.paragraphs[0].marker = 'before';
+  const after = manuscript([
+    ['b', 'chapter', 'Context. The domain is large. Repeated. Repeated.'],
+  ]);
+  after.paragraphs[0].marker = 'after';
+  const keys = indexReading(after).byParagraph.get('b')!.keys;
+  assert.deepEqual(changedSentenceKeys(before, after), [keys[1], keys[3]]);
+  assert.deepEqual(changedSentenceKeys(after, after), []);
 });

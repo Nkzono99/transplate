@@ -1,21 +1,21 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useDeferredValue } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
-import type { Language, PdfSource, Paragraph, Project, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand } from './shared/types';
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Send, Settings, Sparkles, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
 import { FloatingComment, openCommentHost } from './components/FloatingComment';
 import { CloneForm } from './components/CloneForm';
 import { ReadingGauge } from './components/ReadingGauge';
 import { useReadingProgress } from './components/use-reading-progress';
+import { useReviewMarks } from './components/use-review-marks';
 import appIcon from './assets/app-icon.svg';
 import { TexContent } from './components/TexContent';
 import { SentenceText } from './components/SentenceText';
 import { ReaderBody, type SentenceFlips } from './components/ReaderBody';
-import { selectParagraph } from './shared/review-selection';
-import { alignSentences } from './shared/sentences';
+import { findCommentParagraph, selectParagraph } from './shared/review-selection';
 import { PreviewProvider } from './components/PreviewContext';
-import { readInteraction, mouseFlips, revealSentence, selectionContainsPoint, shortcut, shortcutLabel } from './shared/interaction';
+import { readInteraction, mouseFlips, revealSentence, selectionContainsPoint, shortcut } from './shared/interaction';
 import { splitSentences } from './shared/sentences';
 import { readable } from './shared/manuscript-text';
 import { resolveTexReferences } from './shared/tex';
@@ -27,6 +27,7 @@ const names = { ja: '日本語', en: 'English' };
 const noHeadings: ManuscriptHeading[] = [];
 type Modal = 'clone' | 'git' | 'log' | null;
 type ScrollAnchor = { id: string; offset: number };
+type ReadingMenu = { root: string; language: Language; headingId: string; x: number; y: number; trigger: HTMLButtonElement };
 type ProjectView = { language: Language; mode: 'pdf' | 'reader' | 'tex'; drafts: Record<string, string>; selection: SelectionResult | null; zoom: number; scroll: number; anchor?: ScrollAnchor };
 function restoredViews(): Map<string, ProjectView> {
   try {
@@ -51,6 +52,7 @@ export function App() {
   }, [fonts]);
   const [focusCommentOnSelect, setFocusCommentOnSelect] = useState(() => localStorage.getItem('transplate.focusCommentOnSelect') === 'true');
   const [readingMode, setReadingMode] = useState(() => localStorage.getItem('transplate.readingMode') === 'true');
+  const [readingMenu, setReadingMenu] = useState<ReadingMenu | null>(null);
   const focusAfterSelection = focusCommentOnSelect && !readingMode;
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [projectPicker, setProjectPicker] = useState(false);
@@ -66,14 +68,13 @@ export function App() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const reading = useReadingProgress(project, language, readingMode, setError);
+  const reviewMarks = useReviewMarks(project, language, setError);
   const [notice, setNotice] = useState('');
   const [modal, setModal] = useState<Modal>(null);
   const [cloneURL, setCloneURL] = useState('');
   const [log, setLog] = useState('');
   const [pdf, setPdf] = useState<PdfSource | null>(null);
   const [zoom, setZoom] = useState(1.05);
-  const [filter, setFilter] = useState('');
-  const renderedFilter = useDeferredValue(filter);
   const [commentFilter, setCommentFilter] = useState<'all' | Language>('all');
   const [sideTab, setSideTab] = useState<'review' | 'comments'>('review');
   const [shift, setShift] = useState(false);
@@ -124,7 +125,7 @@ export function App() {
       const paragraph = group?.querySelector<HTMLElement>('[data-paragraph]');
       if (paragraph) anchor = { id: paragraph.dataset.paragraph!, offset: paragraph.getBoundingClientRect().top - top };
     }
-    if (view) { views.current.delete(view.root); views.current.set(view.root, { ...view, selection: view.selection ? { ...view.selection, candidates: [] } : null, scroll: area?.scrollTop ?? 0, anchor }); }
+    if (view) { views.current.delete(view.root); views.current.set(view.root, { ...view, scroll: area?.scrollTop ?? 0, anchor }); }
     // Synchronous persistence also runs before Electron closes windows for an update.
     if (persist) localStorage.setItem('transplate.views', JSON.stringify([...views.current].slice(-20)));
   }
@@ -141,12 +142,13 @@ export function App() {
   }, []);
   function displayProject(next: Project) {
     setAssetVersion(value => value + 1);
+    setReadingMenu(null);
     const view = views.current.get(next.root);
     setProject(next); setLanguage(view?.language ?? 'ja'); setMode(view?.mode ?? (readingMode ? 'reader' : 'pdf'));
-    drafts.current = { ...(view?.drafts ?? {}) }; setZoom(view?.zoom ?? 1.05); setFilter(''); setFlips({}); setFlipReset(value => value + 1);
+    drafts.current = { ...(view?.drafts ?? {}) }; setZoom(view?.zoom ?? 1.05); setFlips({}); setFlipReset(value => value + 1);
     const source = view?.selection && next.documents[view.language].paragraphs.find(p => p.id === view.selection!.source.id && p.hash === view.selection!.source.hash);
     const target = view?.selection?.target && next.documents[view.language === 'ja' ? 'en' : 'ja'].paragraphs.find(p => p.id === view.selection!.target!.id && p.hash === view.selection!.target!.hash);
-    setSelection(source && view?.selection ? { ...view.selection, source, target, candidates: next.documents[view.language === 'ja' ? 'en' : 'ja'].paragraphs, sentences: target ? view.selection.sentences : [], match: target ? view.selection.match : 'none' } : null);
+    setSelection(source && view?.selection ? { ...view.selection, source, target, sentences: target ? view.selection.sentences : [], match: target ? view.selection.match : 'none' } : null);
     setProjectPicker(false); setCommentAction(null); setModal(null); scrollToRestore.current = { top: view?.scroll ?? 0, anchor: view?.anchor };
   }
   async function openProject() {
@@ -233,6 +235,7 @@ export function App() {
     const close = (event: PointerEvent) => {
       if (!(event.target as Element).closest('.project-switcher')) setProjectPicker(false);
       if (!(event.target as Element).closest('.selection-comment-action')) setCommentAction(null);
+      if (!(event.target as Element).closest('.reading-context-menu')) setReadingMenu(null);
     };
     window.addEventListener('pointerdown', close); return () => window.removeEventListener('pointerdown', close);
   }, []);
@@ -312,16 +315,15 @@ export function App() {
 
   async function navigateSentence(direction: number, flip = false) {
     window.getSelection()?.removeAllRanges();
-    const allowed = (mode === 'pdf' && pdf) || !renderedFilter ? navigation : navigation.filter(item => document.getElementById(item.paragraph.id));
-    if (!allowed.length) return;
+    if (!navigation.length) return;
     const selected = selection?.selectedIndices ?? selection?.sentences.flatMap(match => match.sourceIndices) ?? [];
-    const positions = allowed.flatMap((item, index) => item.paragraph.id === selection?.source.id && selected.includes(item.index) ? [index] : []);
+    const positions = navigation.flatMap((item, index) => item.paragraph.id === selection?.source.id && selected.includes(item.index) ? [index] : []);
     let position = direction > 0 ? positions.at(-1) : positions[0];
     if (position === undefined) {
-      const visible = allowed.findIndex(item => { const node = document.getElementById(item.paragraph.id); return node && node.getBoundingClientRect().bottom >= (documentArea.current?.getBoundingClientRect().top ?? 0); });
+      const visible = navigation.findIndex(item => { const node = document.getElementById(item.paragraph.id); return node && node.getBoundingClientRect().bottom >= (documentArea.current?.getBoundingClientRect().top ?? 0); });
       position = Math.max(0, visible);
-    } else if (direction) position = Math.max(0, Math.min(allowed.length - 1, position + direction));
-    const item = allowed[position];
+    } else if (direction) position = Math.max(0, Math.min(navigation.length - 1, position + direction));
+    const item = navigation[position];
     const indices = flip && selection?.source.id === item.paragraph.id && selected.length ? selected : [item.index];
     const result = await choose({ language, paragraphId: item.paragraph.id, sentenceIndices: indices, quote: item.quote, interaction: flip ? 'flip' : undefined }, false);
     if (!result) return;
@@ -338,11 +340,42 @@ export function App() {
       });
     }
   }
+  function cancelParagraphPulse(id: string) {
+    for (const animation of document.getElementById(id)?.getAnimations() ?? []) {
+      if (animation.id === 'paragraph-reading-complete') animation.cancel();
+    }
+  }
+
   function onDocumentKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (modal || showUpdates || event.nativeEvent.isComposing || (event.target as Element).closest('input,textarea,select,button,[contenteditable=true]')) return;
     const key = shortcut(event.nativeEvent);
-    if (key === 'Space' && readingMode && mode !== 'tex' && selection && !busy) {
-      if (event.repeat || reading.markRead(selection)) { event.preventDefault(); return; }
+    if (interaction.keyboard && key && key === interaction.flag && selection && !busy) {
+      event.preventDefault();
+      if (event.repeat) return;
+      const flagged = reviewMarks.toggleFlag(selection);
+      if (flagged !== undefined && mode === 'pdf' && pdf) setNotice(flagged ? 'あとで確認に追加しました。フラグは本文で表示されます。' : 'フラグを外しました');
+      return;
+    }
+    if ((key === 'Space' || key === 'Shift+Space') && readingMode && mode !== 'tex' && selection && !busy) {
+      if (event.repeat) { event.preventDefault(); return; }
+      if (key === 'Shift+Space') {
+        const paragraphId = reading.markUnread(selection);
+        if (paragraphId) { event.preventDefault(); cancelParagraphPulse(paragraphId); return; }
+      } else {
+        const result = reading.markRead(selection);
+        if (result) {
+          event.preventDefault();
+          if (result.completedParagraph && !(mode === 'pdf' && pdf) && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            document.getElementById(result.completedParagraph)?.animate([
+              { backgroundColor: 'transparent' },
+              { backgroundColor: 'color-mix(in srgb, var(--theme-accent-soft) 62%, transparent)', offset: .22 },
+              { backgroundColor: 'transparent' },
+            ], { id: 'paragraph-reading-complete', duration: 560, easing: 'ease-out' });
+          }
+          void navigateSentence(1);
+          return;
+        }
+      }
     }
     if (!interaction.keyboard) return;
     if (key === interaction.previous || key === interaction.next) { event.preventDefault(); void navigateSentence(key === interaction.previous ? -1 : 1); }
@@ -388,16 +421,6 @@ export function App() {
     headingAction={!commentHost && api ? <button className="icon-button" title="別ウィンドウで開く" aria-label="添削コメントを別ウィンドウで開く" onClick={detachComment}><ArrowUpRight size={15} /></button> : undefined}
   /> : null;
 
-  function changeCounterpart(targetId: string) {
-    if (!selection) return;
-    const target = selection.candidates.find(p => p.id === targetId);
-    const indices = selection.sentences.flatMap(match => match.sourceIndices);
-    const sentences = target ? alignSentences(selection.source.raw, target.raw).filter(match => !indices.length || match.sourceIndices.some(i => indices.includes(i))) : [];
-    setSelection({ ...selection, target, sentences, match: target ? 'estimated' : 'none' });
-    setFlips(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== selection.source.id)));
-    setFlipReset(value => value + 1);
-  }
-
   function showGit() {
     if (!project) return;
     const reviewFiles = new Set(project.comments.map(c => c.file));
@@ -410,9 +433,41 @@ export function App() {
     requestAnimationFrame(() => document.querySelector(`[data-paragraph="${CSS.escape(p.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
   }
 
+  function jumpToComment(comment: ReviewComment) {
+    if (!project || busy) return;
+    const paragraph = findCommentParagraph(project.documents[comment.language], comment);
+    if (!paragraph) { setError('コメントの対象段落が見つかりません。'); return; }
+    const result = selectParagraph(project, { language: comment.language, paragraphId: paragraph.id, quote: comment.quote });
+    const id = ++sequence.current;
+    setLanguage(comment.language);
+    setMode('reader');
+    setSelection(result.selectedIndices?.length ? result : { ...result, quote: paragraph.text });
+    setFlips({});
+    setFlipReset(value => value + 1);
+    setCommentAction(null);
+    setError('');
+    window.getSelection()?.removeAllRanges();
+    cancelAnimationFrame(sentenceReveal.current);
+    sentenceReveal.current = requestAnimationFrame(() => {
+      if (id !== sequence.current) return;
+      const node = document.getElementById(paragraph.id);
+      const sentence = node?.querySelector('.sentence-selected');
+      (sentence ?? node)?.scrollIntoView({ block: 'center', behavior: 'instant' });
+      focusDocument();
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const target = sentence?.querySelector('.figure-prose, .sentence-original:not(:has(.embedded-figure))') ?? node;
+      if (target) target.animate([
+        { backgroundColor: 'color-mix(in srgb, var(--theme-accent) 36%, var(--theme-paper))' },
+        { backgroundColor: getComputedStyle(target).backgroundColor },
+      ], { duration: 650, easing: 'ease-out' });
+    });
+  }
+
   const paragraphs = doc?.paragraphs ?? [];
   const sections = doc?.headings ?? noHeadings;
   const readingSummary = reading.summary;
+  const sectionMenuCount = readingMenu && readingMenu.root === project?.root && readingMenu.language === language
+    ? readingSummary?.sections.get(readingMenu.headingId) : undefined;
   const readingComplete = !!readingSummary?.total && readingSummary.read === readingSummary.total;
   const chaptered = sections.some(heading => heading.kind === 'chapter');
   const comments = useMemo(() => project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [], [project?.comments, commentFilter]);
@@ -421,14 +476,46 @@ export function App() {
     <header className="app-header">
       <div className="brand"><span className="brand-symbol"><img src={appIcon} alt="" aria-hidden="true" /></span><span>transplate<span className="brand-period">.</span></span><span className="preview-tag">DESKTOP</span></div>
       <div className="project-switcher">
-        <button className="header-project" aria-label="論文プロジェクトを切り替え" aria-expanded={projectPicker} disabled={!!busy} onClick={() => setProjectPicker(open => !open)}>{project ? <><span className="path-dot" /><span title={project.root}>{project.root.split(/[\\/]/).at(-1)}</span><span className="slash">/</span><GitBranch size={13} /><span>{project.git.branch || 'local'}</span></> : <span>プロジェクトを選ぶ</span>}<ChevronDown size={13} /></button>
+        <button className="header-project" aria-label="論文プロジェクトを切り替え" aria-expanded={projectPicker} disabled={!!busy} onClick={() => setProjectPicker(open => !open)}>{project ? <>
+          <span className="path-dot" /><span className="repo-name" title={project.root}>{project.root.split(/[\\/]/).at(-1)}</span><span className="slash">/</span><GitBranch size={13} />
+          <span className="branch-name" title={project.git.branch || 'Git 未接続'}>{project.git.branch || 'local'}</span>
+          {project.git.available && <span className="git-distance" title={`未 Push ${project.git.ahead} · 未 Pull ${project.git.behind}`}>↑{project.git.ahead} ↓{project.git.behind}</span>}
+        </> : <span>プロジェクトを選ぶ</span>}<ChevronDown size={13} /></button>
         {projectPicker && <div className="project-menu"><div className="project-menu-title">論文プロジェクト</div>{recentProjects.map(recent => <button key={recent.root} disabled={!!busy} onClick={() => void activateProject(recent.root)}><span className="project-choice"><strong>{recent.title}</strong><small>{recent.root}</small></span>{project?.root === recent.root && <Check size={14} />}</button>)}<button className="project-menu-open" disabled={!!busy} onClick={() => void openProject()}><FolderOpen size={14} />別のプロジェクトを開く</button></div>}
       </div>
+      {project && <div className="header-reader-controls">
+        <div className="view-toggle" role="group" aria-label="原稿の言語">
+          {(['ja', 'en'] as const).map(l => (
+            <button key={l} className={language === l ? 'active' : ''} aria-pressed={language === l} disabled={!!busy}
+              onClick={() => { ++sequence.current; setLanguage(l); setSelection(null); setFlips({}); setFlipReset(value => value + 1); }}>
+              {l.toUpperCase()} {names[l]}
+            </button>
+          ))}
+        </div>
+        <div className="view-toggle" role="group" aria-label="原稿の表示形式">
+          <button className={mode === 'pdf' ? 'active' : ''} aria-pressed={mode === 'pdf'} onClick={() => setMode('pdf')} title="TeX PDF"><FileText size={14} />PDF</button>
+          <button className={mode === 'reader' ? 'active' : ''} aria-pressed={mode === 'reader'} onClick={() => setMode('reader')}><BookOpen size={14} />本文</button>
+          <button className={mode === 'tex' ? 'active' : ''} aria-pressed={mode === 'tex'} onClick={() => setMode('tex')} title="TeX ソース"><Code2 size={15} /></button>
+        </div>
+        <div className="header-zoom" role="group" aria-label="表示倍率">
+          <button className="icon-button" title="縮小" onClick={() => setZoom(z => Math.max(.65, z - .1))}><ZoomOut size={14} /></button>
+          <span>{Math.round(zoom * 100)}%</span>
+          <button className="icon-button" title="拡大" onClick={() => setZoom(z => Math.min(1.8, z + .1))}><ZoomIn size={14} /></button>
+        </div>
+      </div>}
       <div className="header-actions">
         <button className="quiet" disabled={!!busy || !api} onClick={() => void openProject()}><FolderOpen size={15} />開く</button>
         <button className="icon-button" title="GitHub からクローン" aria-label="GitHub からクローン" disabled={!!busy || !api} onClick={() => setModal('clone')}><Github size={17} /></button>
         <div className="divider" />
-        <button className="quiet" disabled={!project?.git.upstream || !!busy} onClick={() => void perform('Pull 中', () => api!.pull(), r => { ++sequence.current; setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setSelection(null); setNotice('Pull が完了しました'); })}><ArrowDown size={15} />Pull</button>
+        <button className="quiet" disabled={!project?.git.upstream || !!busy} onClick={() => void perform('Pull 中', () => api!.pull(), r => {
+          ++sequence.current;
+          reviewMarks.recordPull(r.project.root, r.changedSentences);
+          setProject(r.project);
+          setAssetVersion(value => value + 1);
+          setLog(r.output);
+          setSelection(null);
+          setNotice('Pull が完了しました');
+        })}><ArrowDown size={15} />Pull</button>
         <button className="button-dark" disabled={!project?.git.available || !!busy} onClick={showGit}><GitCommitHorizontal size={16} />Commit & Push{project && project.git.files.length > 0 && <span className="dark-count">{project.git.files.length}</span>}</button>
       </div>
     </header>
@@ -448,24 +535,42 @@ export function App() {
     </main> : <>
       <main className="workspace">
         <aside className="sidebar">
-          <div className="sidebar-label">MANUSCRIPT <span>{paragraphs.length} blocks</span></div>
+          <div className="sidebar-label">
+            MANUSCRIPT
+            <div className="sidebar-count">
+              <span>{paragraphs.length} blocks</span>
+              <button className="icon-button manuscript-refresh" title="原稿を再読込み" aria-label="原稿を再読込み" disabled={!!busy}
+                onClick={() => void perform('再読込み', () => api!.refresh(), p => {
+                  setProject(p);
+                  setAssetVersion(value => value + 1);
+                  setSelection(null);
+                  setNotice('原稿を再読込みしました');
+                })}><RefreshCw size={12} /></button>
+            </div>
+          </div>
           <h2 className="project-title" title={project.title}>{project.title}</h2>
           <div className="project-file"><FileText size={13} /><span title={doc?.main}>{doc?.main}</span></div>
-          <div className="sidebar-controls"><div className="sidebar-view-controls"><div className="language-toggle">{(['ja', 'en'] as const).map(l => <button key={l} className={language === l ? 'active' : ''} disabled={!!busy} onClick={() => { ++sequence.current; setLanguage(l); setSelection(null); setFlips({}); setFlipReset(value => value + 1); }}>{l === 'ja' ? 'JA' : 'EN'}<span>{names[l]}</span></button>)}</div><div className="view-toggle"><button className={mode === 'pdf' ? 'active' : ''} onClick={() => setMode('pdf')} title="TeX PDF"><FileText size={14} />PDF</button><button className={mode === 'reader' ? 'active' : ''} onClick={() => setMode('reader')}><BookOpen size={14} />本文</button><button className={mode === 'tex' ? 'active' : ''} onClick={() => setMode('tex')} title="TeX ソース"><Code2 size={15} /></button></div></div><div className="mouse-actions"><Languages size={14} /><span>{interaction.mouse === 'left-flip' ? '左：反転 · 右：選択' : interaction.mouse === 'shift-flip' ? 'クリック：選択 · Shift：反転' : '左：選択 · 右：反転'}</span></div><small className="sidebar-hint">{interaction.keyboard ? `${shortcutLabel(interaction.previous)}・${shortcutLabel(interaction.next)}で選択 · ${shortcutLabel(interaction.flip)}で反転 · Escで戻す` : 'Escで戻す'}</small><div className="sidebar-zoom"><span>表示倍率</span><button className="icon-button" title="縮小" onClick={() => setZoom(z => Math.max(.65, z - .1))}><ZoomOut size={14} /></button><span>{Math.round(zoom * 100)}%</span><button className="icon-button" title="拡大" onClick={() => setZoom(z => Math.min(1.8, z + .1))}><ZoomIn size={14} /></button></div></div>
-          <label className="search"><Search size={14} /><input placeholder="本文を検索" value={filter} onChange={e => { setFilter(e.target.value); if (e.target.value) setMode('reader'); }} /></label>
           <div className="outline-heading">目次<span>{sections.length}</span></div>
           {readingSummary && <div className="reading-overview" aria-live="polite">
             <span>{readingComplete ? '読了' : `${readingSummary.read}/${readingSummary.total} 文既読`}</span>
             {readingSummary.total > 0 && <ReadingGauge count={readingSummary} label={`${names[language]}の読了状況`} celebrating={reading.celebration?.all} />}
-            <small><kbd>Space</kbd> 選択した文を既読</small>
           </div>}
-          <nav className="outline">{sections.map(heading => {
+          <nav className="outline" onScroll={() => setReadingMenu(null)}>{sections.map(heading => {
             const count = readingSummary?.sections.get(heading.id);
-            return <button key={heading.id} style={{ paddingLeft: `${Math.max(0, heading.level - (chaptered ? 0 : 1)) * 10}px` }} onClick={() => { setFilter(''); setMode('reader'); requestAnimationFrame(() => document.getElementById(heading.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })); }}>
+            return <button key={heading.id} aria-haspopup={count ? 'menu' : undefined} style={{ paddingLeft: `${Math.max(0, heading.level - (chaptered ? 0 : 1)) * 10}px` }} onClick={() => { setMode('reader'); requestAnimationFrame(() => document.getElementById(heading.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })); }} onContextMenu={event => {
+              if (!count || busy) return;
+              event.preventDefault();
+              const trigger = event.currentTarget;
+              const bounds = trigger.getBoundingClientRect();
+              setReadingMenu({ root: project.root, language, headingId: heading.id, trigger,
+                x: Math.max(8, Math.min(event.clientX || bounds.left, window.innerWidth - 210)),
+                y: Math.max(8, Math.min(event.clientY || bounds.bottom, window.innerHeight - 52)),
+              });
+            }}>
               <span className="section-number">{heading.number ?? ''}</span><span>{heading.title}{count && <ReadingGauge count={count} label={heading.title} celebrating={reading.celebration?.headings.has(heading.id)} />}</span><ChevronRight size={12} />
             </button>;
           })}</nav>
-          <div className="sidebar-bottom"><button className="quiet update-settings-button" onClick={() => setShowUpdates(true)}><Settings size={13} />設定と更新{updateState?.phase === 'downloaded' && <span className="path-dot" />}</button><div className="local-status"><span className="path-dot" />ローカルの原稿を編集中</div><div className="git-mini"><GitBranch size={13} /><span>{project.git.branch || 'Git 未接続'}</span><span>↑{project.git.ahead} ↓{project.git.behind}</span></div><button className="quiet" disabled={!!busy} onClick={() => void perform('再読込み', () => api!.refresh(), p => { setProject(p); setAssetVersion(value => value + 1); setSelection(null); setNotice('原稿を再読込みしました'); })}><RefreshCw size={13} />再読込み</button></div>
+          <div className="sidebar-bottom"><button className="quiet update-settings-button" onClick={() => setShowUpdates(true)}><Settings size={13} />設定と更新{updateState?.phase === 'downloaded' && <span className="path-dot" />}</button></div>
         </aside>
 
         <section className="document-area">
@@ -475,7 +580,7 @@ export function App() {
               <article className={`paper ${mode === 'tex' ? 'source-paper' : 'manuscript-prose'}`} lang={language} style={{ '--reader-scale': zoom } as React.CSSProperties}
                 onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect} onContextMenu={event => { if (interaction.mouse !== 'shift-flip' && onReaderSelect(event, true)) { event.preventDefault(); event.stopPropagation(); } }}>
                 <div className="paper-eyebrow">{language === 'ja' ? '日本語原稿' : 'ENGLISH MANUSCRIPT'}<span>{mode === 'tex' ? 'TEX SOURCE' : 'READING VIEW'}</span></div><h1>{project.title}</h1><div className="paper-rule" />
-                <ReaderBody paragraphs={paragraphs} headings={sections} comments={project.comments} filter={renderedFilter} language={language} code={mode === "tex"} selectedId={selection?.source.id} selectedIndices={selection?.selectedIndices} flips={flips} onComment={beginComment} readingMasks={mode === 'tex' ? undefined : readingSummary?.masks} />
+                <ReaderBody paragraphs={paragraphs} headings={sections} comments={project.comments} language={language} code={mode === "tex"} selectedId={selection?.source.id} selectedIndices={selection?.selectedIndices} flips={flips} onComment={beginComment} readingMasks={mode === 'tex' ? undefined : readingSummary?.masks} reviewMasks={reviewMarks.masks} />
                 <div className="paper-end">{language === 'ja' ? '原稿の終わり' : 'END OF MANUSCRIPT'}</div>
               </article>
             </>}
@@ -487,12 +592,24 @@ export function App() {
           <div className="review-tabs"><button className={sideTab === 'review' ? 'active' : ''} onClick={() => setSideTab('review')}><Languages size={15} />対訳と添削</button><button className={sideTab === 'comments' ? 'active' : ''} onClick={() => setSideTab('comments')}><MessageSquare size={14} />コメント<span>{project.comments.length}</span></button></div>
           {sideTab === 'review' ? selection ? <div className="review-content"><div className="review-context"><div className="review-heading"><span>選択した文章</span><button className="icon-button" title="選択を閉じる" onClick={() => setSelection(null)}><X size={14} /></button></div><div className="source-quote"><span className="language-badge">{selection.source.language.toUpperCase()}</span><p className="manuscript-prose" lang={selection.source.language}>{selection.quote}</p></div><div className="source-location" title={selection.source.file}>{selection.source.file.split('/').at(-1)}:{selection.source.line}<button title="原稿の段落を表示" onClick={() => focusParagraph(selection.source)}><ArrowUpRight size={12} /></button></div>
               <div className="translation-heading"><span><Languages size={14} />{names[other]}の対応する文</span><span className={`match-badge ${selection.match}`}>{selection.match === 'confirmed' ? '確認済み' : selection.match === 'marker' ? '対応 ID' : selection.match === 'estimated' ? '推定対応' : '未対応'}</span></div>
-              {selection.target ? <div className="translation-card manuscript-prose" lang={selection.target.language}><TexContent omitGraphics language={other} raw={selection.sentences.length ? selection.sentences.map(match => match.targetRaw).join(' ') : selection.target.raw} />{selection.sentences.some(match => match.estimated) && <small className="sentence-estimate">文の順序・長さからの推定対応</small>}</div> : <p className="muted empty-translation">対応する段落を選択してください。</p>}
-              <details className="alignment-details"><summary>対応を確認・変更<ChevronDown size={13} /></summary><p>推定は同じファイル名・段落順によるものです。内容を確かめ、正しい対応を保存してください。</p><label>対応する段落<select aria-label="対応する段落" value={selection.target?.id ?? ''} onChange={e => changeCounterpart(e.target.value)}><option value="">選択してください</option>{selection.candidates.map(p => <option key={p.id} value={p.id}>{p.key} · {p.ordinal + 1} · {p.text.slice(0, 60)}</option>)}</select></label><button className="button-outline full" disabled={!selection.target || !!busy} onClick={() => void perform('対応を保存', () => api!.align(selection.source.id, selection.target!.id), p => { setProject(p); setSelection({ ...selection, match: 'confirmed' }); setNotice('日英の対応を保存しました'); })}><Check size={13} />この対応を保存</button></details>
-              <div className="review-note"><Check size={13} /><span>対訳を見ていても、コメントの保存先は<br /><strong>{names[selection.source.language]}の原稿</strong>です。</span></div>
+              {selection.target ? <div className="translation-card manuscript-prose" lang={selection.target.language}><TexContent omitGraphics language={other} raw={selection.sentences.length ? selection.sentences.map(match => match.targetRaw).join(' ') : selection.target.raw} />{selection.sentences.some(match => match.estimated) && <small className="sentence-estimate">文の順序・長さからの推定対応</small>}</div> : <p className="muted empty-translation">対応する段落が見つかりません。</p>}
               </div>{commentHost ? <div className="comment-detached"><button className="quiet" onClick={focusComment}><ArrowUpRight size={14} />別ウィンドウのコメント欄へ</button></div> : composer}
-            </div> : <div className="review-empty"><div className="empty-symbol"><Languages size={30} /><span>↔</span></div><h3>選んで、コメントする。</h3><p>ドラッグで文章を選択して、<br />「コメント」で添削できます。<br />本文の反転は不要です。</p><div className="shortcut-example"><span>JA</span><span>日本語を選ぶ</span><ChevronRight size={13} /><span>EN</span></div><div className="shortcut-example"><span>EN</span><span>英語を選ぶ</span><ChevronRight size={13} /><span>JA</span></div><small>左クリックで選択、右クリックで対訳。</small></div> : <div className="comments-content"><div className="comment-filters">{(['all', 'ja', 'en'] as const).map(l => <button key={l} className={commentFilter === l ? 'active' : ''} onClick={() => setCommentFilter(l)}>{l === 'all' ? 'すべて' : names[l]}</button>)}</div>{!comments.length && <div className="no-comments"><MessageSquare size={26} /><p>まだコメントはありません。</p></div>}{comments.map(c => <div className="comment-card" key={c.id}><div><span className="language-badge">{c.language.toUpperCase()}</span><span className="comment-filename" title={c.file}>{c.file.split('/').at(-1)}:{c.line}</span>{c.managed && <button className="icon-button" title="このコメントを削除" aria-label="このコメントを削除" disabled={!!busy} onClick={() => void perform('コメントを削除', () => api!.removeComment(c.id), setProject)}><Trash2 size={13} /></button>}</div>{c.quote && <blockquote>{c.quote}</blockquote>}<p>{c.body}</p><span className="saved-label"><Check size={11} />TeX に保存済み</span></div>)}</div>}
-          <div className="review-panel-footer"><span className="path-dot" />原稿はローカルに保存されます</div>
+            </div> : <div className="review-empty"><div className="empty-symbol"><Languages size={30} /><span>↔</span></div><h3>選んで、コメントする。</h3><p>ドラッグで文章を選択して、<br />「コメント」で添削できます。<br />本文の反転は不要です。</p><div className="shortcut-example"><span>JA</span><span>日本語を選ぶ</span><ChevronRight size={13} /><span>EN</span></div><div className="shortcut-example"><span>EN</span><span>英語を選ぶ</span><ChevronRight size={13} /><span>JA</span></div><small>左クリックで選択、右クリックで対訳。</small></div> : <div className="comments-content"><div className="comment-filters">{(['all', 'ja', 'en'] as const).map(l => <button key={l} className={commentFilter === l ? 'active' : ''} onClick={() => setCommentFilter(l)}>{l === 'all' ? 'すべて' : names[l]}</button>)}</div>{!comments.length && <div className="no-comments"><MessageSquare size={26} /><p>まだコメントはありません。</p></div>}{comments.map(c => (
+              <div className="comment-card" key={c.id}>
+                <button className="comment-jump" title="原稿の該当箇所を表示" disabled={!!busy} onClick={() => jumpToComment(c)}>
+                  <span className="comment-card-meta">
+                    <span className="language-badge">{c.language.toUpperCase()}</span>
+                    <span className="comment-filename" title={c.file}>{c.file.split('/').at(-1)}:{c.line}</span>
+                    <ArrowUpRight size={12} />
+                  </span>
+                  {c.quote && <span className="comment-quote">{c.quote}</span>}
+                  <span className="comment-body">{c.body}</span>
+                  <span className="saved-label"><Check size={11} />TeX に保存済み</span>
+                </button>
+                {c.managed && <button className="icon-button comment-delete" title="このコメントを削除" aria-label="このコメントを削除" disabled={!!busy} onClick={() => void perform('コメントを削除', () => api!.removeComment(c.id), setProject)}><Trash2 size={13} /></button>}
+              </div>
+            ))}</div>}
+          <div className="review-panel-footer"><span className="path-dot" />ローカルの原稿を編集中</div>
         </aside>
       </main>
     </>}
@@ -500,6 +617,20 @@ export function App() {
     {commentHost && createPortal(<FloatingComment quote={selection?.quote} error={error} status={busy === 'コメントを保存' ? '保存中…' : notice.endsWith('TeX にコメントを保存しました') ? notice : undefined}
       focusKey={modal || showUpdates ? undefined : interaction.focus} onReturn={focusDocument}
       onDock={() => { void api!.closeCommentWindow().catch(err => setError(err.message)); }} onPin={pinned => api!.pinCommentWindow(pinned)}>{composer}</FloatingComment>, commentHost)}
+    {readingMenu && sectionMenuCount && !modal && !showUpdates && <div role="menu" aria-label="章・節の読了操作" className="reading-context-menu" style={{ left: readingMenu.x, top: readingMenu.y }} onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setReadingMenu(null);
+    }} onKeyDown={event => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        readingMenu.trigger.focus({ preventScroll: true });
+        setReadingMenu(null);
+      }
+    }}><button autoFocus role="menuitem" aria-disabled={!sectionMenuCount.read || !!busy} onClick={() => {
+      if (!sectionMenuCount.read || busy) return;
+      reading.resetSection(readingMenu.headingId).forEach(cancelParagraphPulse);
+      readingMenu.trigger.focus({ preventScroll: true });
+      setReadingMenu(null);
+    }}>この章・節を未読に戻す</button></div>}
     {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} interaction={interaction} onInteractionChange={setInteraction} fonts={fonts} onFontChange={setFonts} readingMode={readingMode} onReadingModeChange={enabled => { setReadingMode(enabled); if (enabled) setMode('reader'); }} />}
     {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setModal(null); }}><section className={`modal ${modal === 'git' ? 'git-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'clone' ? 'GitHub からクローン' : modal === 'git' ? 'Commit & Push' : '実行ログ'}><div className="modal-heading"><h2>{modal === 'clone' ? <><Github size={20} />GitHub からクローン</> : modal === 'git' ? <><GitCommitHorizontal size={21} />Commit & Push</> : '実行ログ'}</h2><button className="icon-button" aria-label="閉じる" disabled={!!busy} onClick={() => setModal(null)}><X size={18} /></button></div>
       {modal === 'clone' && api ? <CloneForm api={api} busy={!!busy} url={cloneURL} onURLChange={setCloneURL} onClone={request => {

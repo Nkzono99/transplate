@@ -5,8 +5,9 @@ export interface InteractionSettings {
   next: string;
   flip: string;
   focus: string;
+  flag: string;
 }
-export const defaultInteraction: InteractionSettings = { mouse: 'right-flip', keyboard: true, previous: 'ArrowUp', next: 'ArrowDown', flip: 'Tab', focus: 'Ctrl+Shift+KeyF' };
+export const defaultInteraction: InteractionSettings = { mouse: 'right-flip', keyboard: true, previous: 'ArrowUp', next: 'ArrowDown', flip: 'Tab', focus: 'Ctrl+Shift+KeyF', flag: 'KeyF' };
 export function readInteraction(raw: string | null): InteractionSettings {
   try {
     const value = JSON.parse(raw ?? '{}');
@@ -14,7 +15,10 @@ export function readInteraction(raw: string | null): InteractionSettings {
     if (['right-flip', 'left-flip', 'shift-flip'].includes(value.mouse)) result.mouse = value.mouse;
     if (typeof value.keyboard === 'boolean') result.keyboard = value.keyboard;
     for (const key of ['previous', 'next', 'flip', 'focus'] as const) if (typeof value[key] === 'string' && validShortcut(value[key], key === 'focus')) result[key] = value[key];
-    if (new Set([result.previous, result.next, result.flip, result.focus]).size !== 4) return defaultInteraction;
+    const assigned = new Set([result.previous, result.next, result.flip, result.focus]);
+    if (assigned.size !== 4) return defaultInteraction;
+    if (typeof value.flag === 'string' && (value.flag === '' || validShortcut(value.flag))) result.flag = value.flag;
+    if (assigned.has(result.flag)) result.flag = '';
     return result;
   } catch { return defaultInteraction; }
 }

@@ -153,12 +153,6 @@ try {
   assert.ok(headingTexts.includes('Unnumbered preview'));
   assert.ok(headingTexts.includes('A Appendix preview'));
   assert.match(await window.locator('.outline').innerText(), /3\.1\s*Nested preview/);
-  await window.getByPlaceholder('本文を検索').fill('3.1');
-  await window.waitForFunction(() => document.querySelectorAll('[data-paragraph]').length === 1);
-  await window.locator('[data-paragraph]').scrollIntoViewIfNeeded();
-  assert.match(await window.locator('[data-paragraph]').innerText(), /Nested section text/);
-  await window.getByPlaceholder('本文を検索').fill('');
-  await window.waitForFunction(() => document.querySelectorAll('[data-paragraph]').length > 6);
   const sentence = index => window.locator('[data-paragraph]').first().locator(`[data-sentence="${index}"]`);
   const reader = window.getByRole('region', { name: '原稿の選択操作', exact: true });
   await sentence(0).click();
@@ -355,10 +349,6 @@ try {
   const english = await readFile(path.join(root, 'manuscript/en/sections/abstract.tex'), 'utf8');
   assert.ok(english.includes('%> State which boundary conditions are compared.'));
   assert.equal(await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8'), japanese);
-  // Confirm and persist a reverse translation link.
-  await window.getByText('対応を確認・変更', { exact: true }).click();
-  await window.getByRole('button', { name: 'この対応を保存', exact: true }).click();
-  await window.getByText('確認済み', { exact: true }).waitFor();
   // Review the real diff and commit through the GUI.
   await window.getByRole('button', { name: /Commit & Push/ }).click();
   await window.getByRole('button', { name: '選択ファイルの差分を見る', exact: true }).click();
@@ -555,7 +545,7 @@ try {
   assert.equal(await window.getByRole('button', { name: '選択した文を反転のキー', exact: true }).innerText(), 'T');
   assert.equal(await window.getByRole('button', { name: '原稿とコメントのフォーカス切替のキー', exact: true }).innerText(), 'Alt＋C');
   await window.getByRole('button', { name: '操作設定を初期値に戻す', exact: true }).click();
-  await window.getByLabel('原稿で矢印・反転キーを使う', { exact: true }).uncheck();
+  await window.getByLabel('原稿で選択・反転・フラグのキーを使う', { exact: true }).uncheck();
   await window.getByRole('button', { name: '設定を閉じる' }).click();
   const selectedBeforeDisabledKeys = await window.locator('.source-quote p').innerText();
   await reader.press('ArrowDown');

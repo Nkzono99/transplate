@@ -6,7 +6,10 @@ import { useTypesetting } from './PreviewContext';
 import { texListBlocks } from '../shared/tex-list';
 import { TexList } from './TexList';
 
-function StableSentence({ raw, translated, indices, index, language, code, selected, unread }: { raw: string; translated?: string; indices: number[]; index: number; language: Language; code: boolean; selected: boolean; unread: boolean }) {
+function StableSentence({ raw, translated, indices, index, language, code, selected, unread, flagged, changed }: {
+  raw: string; translated?: string; indices: number[]; index: number; language: Language; code: boolean;
+  selected: boolean; unread: boolean; flagged: boolean; changed: boolean;
+}) {
   const outer = useRef<HTMLSpanElement>(null), original = useRef<HTMLSpanElement>(null);
   const layer = useRef<HTMLSpanElement>(null), target = useRef<HTMLSpanElement>(null), indent = useRef<HTMLSpanElement>(null);
   const { documents, fonts } = useTypesetting();
@@ -49,13 +52,16 @@ function StableSentence({ raw, translated, indices, index, language, code, selec
     document.fonts.addEventListener('loadingdone', measure);
     return () => { disposed = true; observer.disconnect(); document.fonts.removeEventListener('loadingdone', measure); };
   }, [raw, translated, code, documents, fonts]);
-  return <span ref={outer} className={`sentence${translated ? ' sentence-flipped' : ''}${selected ? ' sentence-selected' : ''}${unread ? ' sentence-unread' : ''}`} data-sentence={index} data-source-indices={indices.join(',')} data-flipped={!!translated} data-selected={selected} data-layout={translated ? code ? 'expanded' : 'measuring' : undefined} title="文を選択・反転">
+  const marks = flagged && changed ? 'あとで確認・Pull で変更' : flagged ? 'あとで確認' : changed ? 'Pull で変更' : undefined;
+  return <span ref={outer} className={`sentence${translated ? ' sentence-flipped' : ''}${selected ? ' sentence-selected' : ''}${unread ? ' sentence-unread' : ''}${flagged ? ' sentence-flagged' : ''}${changed ? ' sentence-pulled' : ''}`} data-sentence={index} data-source-indices={indices.join(',')} data-flipped={!!translated} data-selected={selected} data-layout={translated ? code ? 'expanded' : 'measuring' : undefined} title={marks ?? '文を選択・反転'}>
     <span ref={original} className="sentence-original">{code ? raw : <TexContent raw={raw} translation={translated ? { raw: translated, language } : undefined} />}</span>
     {translated && <span ref={layer} className="sentence-translation"><span ref={indent} className="sentence-indent" aria-hidden="true" /><span ref={target} lang={language} className={`sentence-translated-content${code ? '' : ' manuscript-prose'}`}>{code ? translated : <TexContent raw={translated} language={language} omitGraphics />}</span></span>}
   </span>;
 }
 
-export const SentenceText = memo(function SentenceText({ raw, matches, language, code = false, selectedIndices = [], readingMask }: { raw: string; matches: SentenceMatch[]; language: Language; code?: boolean; selectedIndices?: number[]; readingMask?: string }) {
+export const SentenceText = memo(function SentenceText({ raw, matches, language, code = false, selectedIndices = [], readingMask, reviewMask }: {
+  raw: string; matches: SentenceMatch[]; language: Language; code?: boolean; selectedIndices?: number[]; readingMask?: string; reviewMask?: string;
+}) {
   const blocks = useMemo(() => texListBlocks(raw), [raw]);
   const sentences = useMemo(() => splitSentences(raw, blocks), [raw, blocks]);
   const byBlock = useMemo(() => {
@@ -78,7 +84,8 @@ export const SentenceText = memo(function SentenceText({ raw, matches, language,
       const gap = code ? raw.slice(cursor, sentence.start) : '';
       const source = code ? raw.slice(sentence.start, end) : flipped?.sourceRaw ?? sentence.renderRaw ?? sentence.raw;
       cursor = end;
-      return <Fragment key={sentence.index}>{gap}<StableSentence raw={source} translated={flipped?.targetRaw} indices={indices} index={sentence.index} language={language} code={code} selected={indices.some(index => selectedIndices.includes(index))} unread={indices.some(index => readingMask?.[index] === '0')} />{code ? null : ' '}</Fragment>;
+      const marks = reviewMask ? indices.reduce((mask, index) => mask | Number(reviewMask[index] ?? 0), 0) : 0;
+      return <Fragment key={sentence.index}>{gap}<StableSentence raw={source} translated={flipped?.targetRaw} indices={indices} index={sentence.index} language={language} code={code} selected={indices.some(index => selectedIndices.includes(index))} unread={indices.some(index => readingMask?.[index] === '0')} flagged={!!(marks & 1)} changed={!!(marks & 2)} />{code ? null : ' '}</Fragment>;
     });
     return <>{rendered}{code ? raw.slice(cursor) : null}</>;
   }

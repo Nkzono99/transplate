@@ -79,7 +79,6 @@ export interface SelectionResult {
   selectedIndices?: number[];
   source: Paragraph;
   target?: Paragraph;
-  candidates: Paragraph[];
   quote: string;
   match: 'confirmed' | 'marker' | 'estimated' | 'none';
   location: 'text' | 'synctex' | 'paragraph';
@@ -93,6 +92,7 @@ export interface CommentRequest {
   quote: string;
 }
 export interface OperationResult { project: Project; output: string }
+export type PullResult = OperationResult & { changedSentences?: Record<Language, string[]> };
 export interface GitHubRepository { name: string; visibility: 'public' | 'private' | 'internal' }
 export type GitHubRepositories =
   | { status: 'ready'; account: string; repositories: GitHubRepository[] }
@@ -131,9 +131,8 @@ export interface DesktopAPI {
   select(request: SelectionRequest): Promise<SelectionResult>;
   comment(request: CommentRequest): Promise<Project>;
   removeComment(id: string): Promise<Project>;
-  align(sourceId: string, targetId: string): Promise<Project>;
   build(language: Language): Promise<OperationResult>;
-  pull(): Promise<OperationResult>;
+  pull(): Promise<PullResult>;
   commit(message: string, files: string[]): Promise<OperationResult>;
   push(): Promise<OperationResult>;
   diff(files: string[]): Promise<string>;
