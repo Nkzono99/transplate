@@ -44,7 +44,15 @@ const feed = `http://127.0.0.1:${server.address().port}/`;
 const env = { ...process.env, TRANSPLATE_SMOKE: '1', TRANSPLATE_PROJECT: project, TRANSPLATE_TEST_UPDATE_FEED: feed };
 delete env.ELECTRON_RUN_AS_NODE;
 const launch = () => electron.launch({ executablePath: path.join(installDir, 'Transplate.exe'), args: [`--user-data-dir=${userData}`], env, timeout: 60000 });
-const installedVersion = () => { try { return JSON.parse(asar.extractFile(path.join(installDir, 'resources/app.asar'), 'package.json').toString()).version; } catch { return undefined; } };
+const installedVersion = () => {
+  const archive = path.join(installDir, 'resources/app.asar');
+  try {
+    // The installer replaces this path. Cached header sizes/offsets belong to the
+    // old archive and can truncate package.json when the version gains a digit.
+    asar.uncache(archive);
+    return JSON.parse(asar.extractFile(archive, 'package.json').toString()).version;
+  } catch { return undefined; }
+};
 async function until(predicate, label) {
   const end = Date.now() + 120000;
   while (Date.now() < end) { if (await predicate()) return; await new Promise(resolve => setTimeout(resolve, 500)); }
