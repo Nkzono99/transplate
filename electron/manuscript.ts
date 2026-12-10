@@ -4,6 +4,7 @@ import path from 'node:path';
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 import type { Language, Paragraph, ReviewComment, ManuscriptHeading } from '../src/shared/types';
 import { groupAt } from '../src/shared/tex';
+import { listMarkers } from '../src/shared/tex-list';
 import { HeadingNumbering } from './heading-numbering';
 
 export const portable = (value: string) => value.replace(/\\/g, '/');
@@ -70,6 +71,7 @@ export async function readManuscript(root: string, main: string, language: Langu
     let inDocument = !isMain;
     let pending: { text: string; line: number }[] = [];
     let ordinal = 0;
+    let listDepth = 0;
     let marker: string | undefined;
     function flush() {
       if (!pending.length) return;
@@ -97,6 +99,15 @@ export async function readManuscript(root: string, main: string, language: Langu
       const line = stripComment(source).trim();
       if (!inDocument) { numbering.control(line); if (line.includes('\\begin{document}')) inDocument = true; continue; }
       if (line.includes('\\end{document}')) { flush(); break; }
+      const wasInList = listDepth > 0;
+      if (line.includes('\\begin') || line.includes('\\end')) for (const token of listMarkers(line)) {
+        if (token.kind === 'begin') listDepth++;
+        else if (token.kind === 'end') listDepth = Math.max(0, listDepth - 1);
+      }
+      if (wasInList || listDepth) {
+        if (line || !source.trim() || source.trim() === '%') pending.push({ text: stripComment(source).trimEnd(), line: i + 1 });
+        continue;
+      }
       const pair = /^\s*%\s*(?:transplate|transpalate):pair\s+([\w.-]+)/.exec(source);
       if (pair) { flush(); marker = pair[1]; continue; }
       if (!line) { if (!source.trim() || source.trim() === '%') flush(); continue; }

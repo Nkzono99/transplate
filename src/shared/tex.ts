@@ -86,7 +86,7 @@ export function expandTexMacros(raw: string, macros: Record<string, TexMacro> = 
   return raw;
 }
 
-export type TexToken = { kind: 'text' | 'math' | 'sup' | 'sub'; value: string; display?: boolean; tags?: string[] } | { kind: 'graphic'; value: string; options: string };
+export type TexToken = { kind: 'text' | 'math' | 'sup' | 'sub' | 'sans'; value: string; display?: boolean; tags?: string[] } | { kind: 'graphic'; value: string; options: string };
 export const equationKey = (environment: string, body: string) => `${environment}:${body.replace(/\s+/g, '')}`;
 export function equationRows(environment: string, body: string) {
   if (!/^(?:align|gather|eqnarray|flalign)/.test(environment)) return [body];
@@ -173,6 +173,8 @@ export function texTokens(input: string, context?: TexContext): TexToken[] {
         if (file) { flush(); tokens.push({ kind: 'graphic', value: file.value, options: options?.value ?? '' }); i = file.end; continue; }
       }
       if (name === 'ensuremath' && argument) { math(argument.value); i = argument.end; continue; }
+      if (name === 'textsf' && argument) { flush(); tokens.push({ kind: 'sans', value: argument.value }); i = argument.end; continue; }
+      if (name === 'item') { const label = groupAt(raw, at, '[', ']'); carry += ' '; i = label?.end ?? at; continue; }
       if (['textsuperscript', 'textsubscript', 'sp', 'sb'].includes(name) && argument) { flush(); tokens.push({ kind: name === 'textsubscript' || name === 'sb' ? 'sub' : 'sup', value: argument.value }); i = argument.end; continue; }
       if (['label', 'bibliography', 'bibliographystyle', 'vspace', 'hspace', 'color', 'setlength'].includes(name) && argument) { i = argument.end; continue; }
       if (['begin', 'end'].includes(name) && argument) { const options = groupAt(raw, argument.end, '[', ']'); i = options?.end ?? argument.end; continue; }

@@ -17,7 +17,7 @@ const ReaderParagraph = memo(function ReaderParagraph({ paragraph: p, headings, 
   return <div className="paragraph-group">{headings.map(heading => <h2 key={heading.id} id={heading.id} data-heading={heading.id}>{heading.number && <span className="heading-number">{heading.number} </span>}{heading.title}</h2>)}
     <div className={`paragraph ${selected ? 'selected' : ''}`} id={p.id} data-paragraph={p.id}>
       <button className="paragraph-action" title="反転せずに段落へコメント" aria-label={`段落 ${p.ordinal + 1} を添削`} onClick={() => onComment({ language, paragraphId: p.id, quote: p.text })}><Plus size={15} /></button>
-      {code ? <pre>{text}</pre> : <p>{text}</p>}
+      {text}
       <span className="paragraph-comments">{commented && <MessageSquare size={12} />}</span>
     </div>
   </div>;

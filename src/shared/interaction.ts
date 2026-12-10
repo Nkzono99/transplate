@@ -33,3 +33,14 @@ export function mouseFlips(mode: InteractionSettings['mouse'], right: boolean, s
 export function selectionContainsPoint(selection: Selection | null, x: number, y: number) {
   return !!selection?.rangeCount && !selection.isCollapsed && [...selection.getRangeAt(0).getClientRects()].some(rect => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
 }
+
+export function revealSentence(area: HTMLElement, top: number, bottom: number) {
+  const viewportTop = area.getBoundingClientRect().top + area.clientTop;
+  const height = area.clientHeight;
+  const margin = Math.min(120, height * .2);
+  const sentenceHeight = Math.min(bottom - top, height - 2 * margin);
+  const offset = top - viewportTop;
+  if (offset < margin || offset + sentenceHeight > height - margin) {
+    area.scrollBy({ top: offset + (sentenceHeight - height) / 2, behavior: 'instant' });
+  }
+}

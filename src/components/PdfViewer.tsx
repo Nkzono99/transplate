@@ -6,7 +6,7 @@ import { useNearViewport } from './use-near-viewport';
 import type { SelectionRequest, SelectionResult, Language, SentenceMatch, PdfSource, PdfKeyboardCommand } from '../shared/types';
 import { TexContent } from './TexContent';
 import { pickPdfSentence, findPdfQuote, quoteScore, type TextBox } from './pdf-selection';
-import { mouseFlips, selectionContainsPoint, type InteractionSettings } from '../shared/interaction';
+import { mouseFlips, revealSentence, selectionContainsPoint, type InteractionSettings } from '../shared/interaction';
 import './pdf-text-layer.css';
 
 type Comment = (request: SelectionRequest, point: { x: number; y: number }) => void;
@@ -181,8 +181,10 @@ export const PdfViewer = memo(function PdfViewer({ data, language, scale, resetK
         const key = `${chosen}:${result.source.id}:${result.selectedIndices?.join(',') ?? ''}`;
         const request = { language, paragraphId: result.source.id, quote: result.quote, sentenceIndices: result.selectedIndices };
         setMark({ key, page: chosen, boxes: picked.boxes, request });
-        const top = node.getBoundingClientRect().top + picked.boxes[0].y * scale, current = area.getBoundingClientRect();
-        if (top < current.top + 12 || top > current.bottom - 40) area.scrollTop += top - current.top - 70;
+        const pageTop = node.getBoundingClientRect().top;
+        const top = Math.min(...picked.boxes.map(box => box.y));
+        const bottom = Math.max(...picked.boxes.map(box => box.y + box.height));
+        revealSentence(area, pageTop + top * scale, pageTop + bottom * scale);
         if (keyboardCommand.flip && result.target && result.sentences.length) toggleFlip({ key, paragraphId: result.source.id, page: chosen, targetLanguage: result.target.language, sentences: result.sentences, boxes: picked.boxes, request });
         handledCommand.current = keyboardCommand.id;
       } catch (error) { if (!disposed) onError((error as Error).message); }

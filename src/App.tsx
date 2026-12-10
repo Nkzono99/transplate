@@ -10,7 +10,7 @@ import { ReaderBody, type SentenceFlips } from './components/ReaderBody';
 import { selectParagraph } from './shared/review-selection';
 import { alignSentences } from './shared/sentences';
 import { PreviewProvider } from './components/PreviewContext';
-import { readInteraction, mouseFlips, selectionContainsPoint, shortcut, shortcutLabel } from './shared/interaction';
+import { readInteraction, mouseFlips, revealSentence, selectionContainsPoint, shortcut, shortcutLabel } from './shared/interaction';
 import { splitSentences } from './shared/sentences';
 import { readable } from './shared/manuscript-text';
 import { resolveTexReferences } from './shared/tex';
@@ -70,8 +70,19 @@ export function App() {
   const shifted = useRef(false);
   const selectionInput = useRef<HTMLTextAreaElement>(null);
   const documentArea = useRef<HTMLDivElement>(null);
+  const sentenceReveal = useRef(0);
   const pdfCommandSequence = useRef(0);
   const [pdfCommand, setPdfCommand] = useState<PdfKeyboardCommand>();
+  const focusDocument = useCallback(() => documentArea.current?.focus({ preventScroll: true }), []);
+  const focusComment = useCallback(() => {
+    if (selectionInput.current) selectionInput.current.focus({ preventScroll: true });
+    else {
+      setSideTab('review');
+      requestAnimationFrame(() => {
+        if (!document.querySelector('[role="dialog"]')) selectionInput.current?.focus({ preventScroll: true });
+      });
+    }
+  }, []);
   const doc = project?.documents[language];
   const navigation = useMemo(() => (doc?.paragraphs ?? []).flatMap(paragraph => splitSentences(paragraph.raw).flatMap(sentence => {
     const quote = readable(resolveTexReferences(sentence.renderRaw ?? sentence.raw, doc?.tex?.references));
@@ -153,11 +164,10 @@ export function App() {
   }, []);
   useEffect(() => {
     function down(event: KeyboardEvent) {
-      if (!modal && !showUpdates && shortcut(event) === interaction.focus) {
+      if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && !modal && !showUpdates && shortcut(event) === interaction.focus) {
         event.preventDefault(); if (event.repeat) return;
-        if (document.activeElement === selectionInput.current) documentArea.current?.focus({ preventScroll: true });
-        else if (selection && documentArea.current?.contains(document.activeElement)) selectionInput.current?.focus({ preventScroll: true });
-        else documentArea.current?.focus({ preventScroll: true });
+        if (selection && documentArea.current?.contains(document.activeElement)) focusComment();
+        else focusDocument();
         return;
       }
       if (event.key === 'Shift') setShift(true);
@@ -168,7 +178,7 @@ export function App() {
     const blur = () => setShift(false);
     window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
-  }, [busy, perform, modal, showUpdates, interaction.focus, selection]);
+  }, [busy, perform, modal, showUpdates, interaction.focus, selection, focusComment, focusDocument]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4500); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => {
     let canceled = false; setPdf(null);
@@ -224,7 +234,7 @@ export function App() {
         });
       }
       if (request.interaction === 'flip') window.getSelection()?.removeAllRanges();
-      requestAnimationFrame(() => {
+      if (focus !== false) requestAnimationFrame(() => {
         if (id === sequence.current && !document.querySelector('[role="dialog"]')) (focus ?? focusCommentOnSelect ? selectionInput.current : documentArea.current)?.focus({ preventScroll: true });
       });
       return result;
@@ -272,7 +282,7 @@ export function App() {
 
   async function navigateSentence(direction: number, flip = false) {
     window.getSelection()?.removeAllRanges();
-    const allowed = mode === 'pdf' && pdf ? navigation : navigation.filter(item => document.getElementById(item.paragraph.id));
+    const allowed = (mode === 'pdf' && pdf) || !renderedFilter ? navigation : navigation.filter(item => document.getElementById(item.paragraph.id));
     if (!allowed.length) return;
     const selected = selection?.selectedIndices ?? selection?.sentences.flatMap(match => match.sourceIndices) ?? [];
     const positions = allowed.flatMap((item, index) => item.paragraph.id === selection?.source.id && selected.includes(item.index) ? [index] : []);
@@ -286,16 +296,32 @@ export function App() {
     const result = await choose({ language, paragraphId: item.paragraph.id, sentenceIndices: indices, quote: item.quote, interaction: flip ? 'flip' : undefined }, false);
     if (!result) return;
     if (mode === 'pdf' && pdf) setPdfCommand({ id: ++pdfCommandSequence.current, data: pdf, selection: result, quote: item.quote, flip, direction });
-    else requestAnimationFrame(() => document.getElementById(item.paragraph.id)?.querySelector(`[data-sentence="${item.index}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
+    else {
+      cancelAnimationFrame(sentenceReveal.current);
+      sentenceReveal.current = requestAnimationFrame(() => {
+        const paragraph = document.getElementById(item.paragraph.id);
+        const sentence = paragraph?.querySelector(`[data-sentence="${item.index}"]`) ?? paragraph?.querySelector('.sentence-selected');
+        const area = documentArea.current;
+        if (!sentence || !area) return;
+        const { top, bottom } = (sentence.querySelector('.figure-prose') ?? sentence).getBoundingClientRect();
+        revealSentence(area, top, bottom);
+      });
+    }
   }
   function onDocumentKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (!interaction.keyboard || modal || showUpdates || (event.target as Element).closest('input,textarea,select,button,[contenteditable=true]')) return;
+    if (!interaction.keyboard || modal || showUpdates || event.nativeEvent.isComposing || (event.target as Element).closest('input,textarea,select,button,[contenteditable=true]')) return;
     const key = shortcut(event.nativeEvent);
-    const defaultArrows = interaction.previous === 'ArrowUp' && interaction.next === 'ArrowDown';
-    const previous = key === interaction.previous || defaultArrows && key === 'ArrowLeft';
-    const next = key === interaction.next || defaultArrows && key === 'ArrowRight';
-    if (previous || next) { event.preventDefault(); void navigateSentence(previous ? -1 : 1); }
+    if (key === interaction.previous || key === interaction.next) { event.preventDefault(); void navigateSentence(key === interaction.previous ? -1 : 1); }
     else if (key === interaction.flip && selection) { event.preventDefault(); if (!event.repeat) void navigateSentence(0, true); }
+    else if (key === 'Shift+ArrowUp' || key === 'Shift+ArrowDown') {
+      event.preventDefault();
+      cancelAnimationFrame(sentenceReveal.current);
+      setPdfCommand(undefined);
+      event.currentTarget.scrollBy({ top: key === 'Shift+ArrowUp' ? -72 : 72, behavior: 'instant' });
+    } else if (key === 'ArrowRight' && selection) {
+      event.preventDefault();
+      if (!event.repeat) focusComment();
+    }
   }
 
   async function saveComment(body: string) {
@@ -402,7 +428,7 @@ export function App() {
               {selection.target ? <div className="translation-card"><TexContent omitGraphics language={other} raw={selection.sentences.length ? selection.sentences.map(match => match.targetRaw).join(' ') : selection.target.raw} />{selection.sentences.some(match => match.estimated) && <small className="sentence-estimate">文の順序・長さからの推定対応</small>}</div> : <p className="muted empty-translation">対応する段落を選択してください。</p>}
               <details className="alignment-details"><summary>対応を確認・変更<ChevronDown size={13} /></summary><p>推定は同じファイル名・段落順によるものです。内容を確かめ、正しい対応を保存してください。</p><label>対応する段落<select aria-label="対応する段落" value={selection.target?.id ?? ''} onChange={e => changeCounterpart(e.target.value)}><option value="">選択してください</option>{selection.candidates.map(p => <option key={p.id} value={p.id}>{p.key} · {p.ordinal + 1} · {p.text.slice(0, 60)}</option>)}</select></label><button className="button-outline full" disabled={!selection.target || !!busy} onClick={() => void perform('対応を保存', () => api!.align(selection.source.id, selection.target!.id), p => { setProject(p); setSelection({ ...selection, match: 'confirmed' }); setNotice('日英の対応を保存しました'); })}><Check size={13} />この対応を保存</button></details>
               <div className="review-note"><Check size={13} /><span>対訳を見ていても、コメントの保存先は<br /><strong>{names[selection.source.language]}の原稿</strong>です。</span></div>
-              </div><CommentComposer key={`${project.root}:${draftKey}`} initialValue={drafts.current[draftKey] ?? ""} draftKey={draftKey} language={selection.source.language} busy={!!busy} inputRef={selectionInput} onDraft={recordDraft} onSave={saveComment} />
+              </div><CommentComposer key={`${project.root}:${draftKey}`} initialValue={drafts.current[draftKey] ?? ""} draftKey={draftKey} language={selection.source.language} busy={!!busy} inputRef={selectionInput} onDraft={recordDraft} onSave={saveComment} onReturnToDocument={interaction.keyboard && !modal && !showUpdates ? focusDocument : undefined} />
             </div> : <div className="review-empty"><div className="empty-symbol"><Languages size={30} /><span>↔</span></div><h3>選んで、コメントする。</h3><p>ドラッグで文章を選択して、<br />「コメント」で添削できます。<br />本文の反転は不要です。</p><div className="shortcut-example"><span>JA</span><span>日本語を選ぶ</span><ChevronRight size={13} /><span>EN</span></div><div className="shortcut-example"><span>EN</span><span>英語を選ぶ</span><ChevronRight size={13} /><span>JA</span></div><small>左クリックで選択、右クリックで対訳。</small></div> : <div className="comments-content"><div className="comment-filters">{(['all', 'ja', 'en'] as const).map(l => <button key={l} className={commentFilter === l ? 'active' : ''} onClick={() => setCommentFilter(l)}>{l === 'all' ? 'すべて' : names[l]}</button>)}</div>{!comments.length && <div className="no-comments"><MessageSquare size={26} /><p>まだコメントはありません。</p></div>}{comments.map(c => <div className="comment-card" key={c.id}><div><span className="language-badge">{c.language.toUpperCase()}</span><span className="comment-filename" title={c.file}>{c.file.split('/').at(-1)}:{c.line}</span>{c.managed && <button className="icon-button" title="このコメントを削除" aria-label="このコメントを削除" disabled={!!busy} onClick={() => void perform('コメントを削除', () => api!.removeComment(c.id), setProject)}><Trash2 size={13} /></button>}</div>{c.quote && <blockquote>{c.quote}</blockquote>}<p>{c.body}</p><span className="saved-label"><Check size={11} />TeX に保存済み</span></div>)}</div>}
           <div className="review-panel-footer"><span className="path-dot" />原稿はローカルに保存されます</div>
         </aside>

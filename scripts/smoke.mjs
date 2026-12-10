@@ -44,6 +44,19 @@ c &= d\notag\\
 e &= f\label{eq:align-last}
 \end{align}
 
+\begin{enumerate}
+\item \textsf{基準の値} $x^2$
+
+\begin{itemize}
+\item 内側の項目。
+\end{itemize}
+\item 最後の項目。
+\end{enumerate}
+
+\begin{description}
+\item[\textsf{用語}] 説明文。
+\end{description}
+
 \subsection{Nested preview}
 Nested section text.
 
@@ -54,7 +67,8 @@ Unnumbered section text.
 \section{Appendix preview}
 Appendix section text.
 `;
-const previewTarget = previewSource.replace('The deliberately long original sentence occupies several lines of the paragraph so that a shorter translation should preserve the entire original footprint and every following character should keep its original position.', 'Short.').replace('A sample boundary response $x^2$.', 'Translated boundary caption $y^2$.').replace('A raster preview caption.', 'Translated raster caption.').replace('A second PDF caption sentence.', 'Second translated PDF caption.').replace('A second raster caption.', 'Second translated raster caption.');
+const previewTarget = previewSource.replace('The deliberately long original sentence occupies several lines of the paragraph so that a shorter translation should preserve the entire original footprint and every following character should keep its original position.', 'Short.').replace('A sample boundary response $x^2$.', 'Translated boundary caption $y^2$.').replace('A raster preview caption.', 'Translated raster caption.').replace('A second PDF caption sentence.', 'Second translated PDF caption.').replace('A second raster caption.', 'Second translated raster caption.')
+    .replace('基準の値', 'Baseline value').replace('内側の項目。', 'Nested item.').replace('最後の項目。', 'Final item.');
 await writeFile(path.join(root, 'manuscript/sections/preview-checks.tex'), previewSource);
 await writeFile(path.join(root, 'manuscript/en/sections/preview-checks.tex'), previewTarget);
 for (const language of ['ja','en']) {
@@ -150,21 +164,28 @@ try {
   await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-selected') === 'true');
   assert.notEqual(await sentence(0).locator('.sentence-original').evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
   assert.equal(await window.locator('.sentence-flipped').count(), 0);
-  await reader.press('ArrowRight');
+  const initialScroll = await reader.evaluate(area => area.scrollTop);
+  await reader.press('Shift+ArrowDown');
+  assert.ok(await reader.evaluate(area => area.scrollTop) >= initialScroll + 60);
+  assert.equal(await sentence(0).getAttribute('data-selected'), 'true');
+  await reader.press('Shift+ArrowUp');
+  assert.equal(await reader.evaluate(area => area.scrollTop), initialScroll);
+  await reader.press('ArrowDown');
   await window.waitForFunction(() => document.querySelector('[data-sentence="1"]')?.getAttribute('data-selected') === 'true');
   await reader.press('Tab');
   await window.waitForFunction(() => document.querySelector('[data-sentence="1"]')?.getAttribute('data-flipped') === 'true');
   await reader.press('Tab');
   await window.waitForFunction(() => !document.querySelector('.sentence-flipped'));
-  await reader.press('ArrowLeft');
+  await reader.press('ArrowUp');
   await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-selected') === 'true');
-  await reader.press('Control+Shift+f');
+  await window.keyboard.press('ArrowRight');
   await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
   await window.keyboard.type('Keyboard focus test.');
   await window.keyboard.press('ArrowLeft');
+  assert.equal(await window.evaluate(() => document.activeElement?.selectionStart), 'Keyboard focus test.'.length - 1);
   assert.equal(await sentence(0).getAttribute('data-selected'), 'true', 'Editing a comment must not move the sentence cursor');
   await window.keyboard.press('Control+A'); await window.keyboard.press('Backspace');
-  await window.keyboard.press('Control+Shift+f');
+  await window.keyboard.press('ArrowLeft');
   await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
   await sentence(0).click({ button: 'right' });
   await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-flipped') === 'true');
@@ -300,6 +321,11 @@ try {
   await window.waitForFunction(() => document.querySelector('.source-quote p')?.textContent.startsWith('However, electric fields'));
   await reader.press('ArrowDown');
   await window.waitForFunction(() => document.querySelector('.source-quote p')?.textContent.startsWith('Conditions imposed') && !!document.querySelector('.pdf-page[data-page="2"] .pdf-selection-mark'));
+  assert.ok(await secondPage.locator('.pdf-selection-mark').first().evaluate(mark => {
+    const view = mark.closest('.document-scroll').getBoundingClientRect();
+    const y = mark.getBoundingClientRect().top - view.top;
+    return y > view.height * .2 && y < view.height * .8;
+  }), 'PDF keyboard navigation keeps the selected line away from the viewport edges');
   await reader.press('Tab');
   await window.waitForFunction(() => document.querySelectorAll('.pdf-sentence-flip').length === 2);
   await reader.press('ArrowDown');
@@ -396,6 +422,20 @@ try {
   const equation = window.locator('.paper [data-paragraph]').filter({ hasText: 'Reference to Equation' });
   assert.match(await equation.innerText(), /Reference to Equation \(2\), with number 2/);
   assert.deepEqual(await window.locator('.paper .equation-tags').allTextContents(), ['(1)', '(2)', '(3)(4)']);
+  const list = window.locator('.paper ol.tex-list');
+  assert.equal(await list.locator(':scope > li').count(), 2);
+  assert.equal(await list.locator('.tex-sans').textContent(), '基準の値');
+  assert.equal(await list.locator('.inline-math').count(), 1);
+  assert.equal(await window.locator('.paper dl.tex-description dt').textContent(), '用語');
+  const nested = list.locator('ul li [data-sentence]');
+  await nested.click({ button: 'right' });
+  await window.waitForFunction(() => document.querySelector('.source-quote p')?.textContent === '内側の項目。');
+  assert.match(await nested.innerText(), /Nested item\./);
+  assert.equal(await list.locator(':scope > li').count(), 2, 'Flipping an item preserves the list structure');
+  await window.keyboard.press('Escape');
+  await window.getByTitle('TeX ソース', { exact: true }).click();
+  assert.match(await window.locator('.source-paper pre').filter({ hasText: '\\begin{enumerate}' }).textContent(), /\\item \\textsf\{基準の値\}/);
+  await window.getByRole('button', { name: '本文', exact: true }).click();
   await window.locator('.paper').evaluate(paper => {
     const distance = document.createElement('div'); distance.dataset.figureTestDistance = 'true'; distance.style.height = '4000px'; paper.prepend(distance);
   });

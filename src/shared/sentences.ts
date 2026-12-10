@@ -1,6 +1,7 @@
 import type { SentenceMatch } from './types';
 import { groupAt } from './tex';
 import { readable } from './manuscript-text';
+import { texListBlocks, type TexListBlock } from './tex-list';
 
 export interface Sentence {
   index: number;
@@ -9,6 +10,7 @@ export interface Sentence {
   raw: string;
   renderRaw?: string;
   kind?: 'caption';
+  listBlock?: number;
 }
 
 const abbreviations = /(?:\b(?:e\.g|i\.e|et\s+al|figs?|eqs?|refs?|secs?|dr|mr|mrs|prof|vs|approx|no|vol)|\b[A-Z])\.$/i;
@@ -59,7 +61,7 @@ function splitProse(raw: string): Sentence[] {
 }
 
 /** Caption braces are structural: their prose still has ordinary sentence boundaries. */
-export function splitSentences(raw: string): Sentence[] {
+function splitWithCaptions(raw: string): Sentence[] {
   const captions = /(?<!\\)\\caption(of)?\*?/g;
   const result: Sentence[] = [];
   let cursor = 0, found = false;
@@ -91,6 +93,22 @@ export function splitSentences(raw: string): Sentence[] {
   return result.map((sentence, index) => ({ ...sentence, index }));
 }
 
+export function splitSentences(raw: string, blocks = texListBlocks(raw)): Sentence[] {
+  if (!blocks) return splitWithCaptions(raw);
+  const sentences: Sentence[] = [];
+  function collect(parts: TexListBlock[]) {
+    for (const part of parts) {
+      if (part.kind === 'text') {
+        for (const sentence of splitWithCaptions(raw.slice(part.start, part.end))) {
+          sentences.push({ ...sentence, index: sentences.length, start: part.start + sentence.start, end: part.start + sentence.end, listBlock: part.start });
+        }
+      } else for (const item of part.items) collect(item.blocks);
+    }
+  }
+  collect(blocks);
+  return sentences;
+}
+
 const length = (raw: string) => Math.max(1, raw.replace(/\\[A-Za-z]+/g, '').replace(/[^\p{L}\p{N}]/gu, '').length);
 const anchors = (raw: string) => new Set(raw.match(/\\(?:cite\w*|(?:eq)?ref)\{[^}]*\}|\\[A-Za-z]{3,}|\d+(?:\.\d+)?/g) ?? []);
 
@@ -116,6 +134,7 @@ export function alignSentences(sourceRaw: string, targetRaw: string): SentenceMa
     if (!Number.isFinite(costs[i][j])) continue;
     for (const [a, b] of [[1, 1], [1, 2], [2, 1], [1, 3], [3, 1]]) {
       if (i + a > source.length || j + b > target.length) continue;
+      if (source[i].listBlock !== source[i + a - 1].listBlock || target[j].listBlock !== target[j + b - 1].listBlock) continue;
       const left = source.slice(i, i + a).map(s => s.raw).join(' '), right = target.slice(j, j + b).map(s => s.raw).join(' ');
       const leftAnchors = anchors(left), rightAnchors = anchors(right);
       const shared = [...leftAnchors].filter(x => rightAnchors.has(x)).length;

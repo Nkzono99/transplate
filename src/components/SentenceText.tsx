@@ -3,6 +3,8 @@ import { splitSentences } from '../shared/sentences';
 import type { Language, SentenceMatch } from '../shared/types';
 import { TexContent } from './TexContent';
 import { useTypesetting } from './PreviewContext';
+import { texListBlocks } from '../shared/tex-list';
+import { TexList } from './TexList';
 
 function StableSentence({ raw, translated, indices, index, language, code, selected }: { raw: string; translated?: string; indices: number[]; index: number; language: Language; code: boolean; selected: boolean }) {
   const outer = useRef<HTMLSpanElement>(null), original = useRef<HTMLSpanElement>(null);
@@ -54,10 +56,33 @@ function StableSentence({ raw, translated, indices, index, language, code, selec
 }
 
 export const SentenceText = memo(function SentenceText({ raw, matches, language, code = false, selectedIndices = [] }: { raw: string; matches: SentenceMatch[]; language: Language; code?: boolean; selectedIndices?: number[] }) {
-  const sentences = useMemo(() => splitSentences(raw), [raw]);
-  return <>{sentences.map(sentence => {
-    const flipped = matches.find(match => match.sourceIndices.includes(sentence.index));
-    if (flipped && flipped.sourceIndices[0] !== sentence.index) return null;
-    return <Fragment key={sentence.index}><StableSentence raw={flipped?.sourceRaw ?? (code ? sentence.raw : sentence.renderRaw ?? sentence.raw)} translated={flipped?.targetRaw} indices={flipped?.sourceIndices ?? [sentence.index]} index={sentence.index} language={language} code={code} selected={(flipped?.sourceIndices ?? [sentence.index]).some(index => selectedIndices.includes(index))} />{code ? '\n' : ' '}</Fragment>;
-  })}</>;
+  const blocks = useMemo(() => texListBlocks(raw), [raw]);
+  const sentences = useMemo(() => splitSentences(raw, blocks), [raw, blocks]);
+  const byBlock = useMemo(() => {
+    const grouped = new Map<number, typeof sentences>();
+    if (blocks) for (const sentence of sentences) {
+      const start = sentence.listBlock!;
+      const group = grouped.get(start);
+      if (group) group.push(sentence);
+      else grouped.set(start, [sentence]);
+    }
+    return grouped;
+  }, [blocks, sentences]);
+  function prose(parts: typeof sentences) {
+    let cursor = 0;
+    const rendered = parts.map(sentence => {
+      const flipped = matches.find(match => match.sourceIndices.includes(sentence.index));
+      if (flipped && flipped.sourceIndices[0] !== sentence.index) return null;
+      const indices = flipped?.sourceIndices ?? [sentence.index];
+      const end = sentences[indices.at(-1)!]?.end ?? sentence.end;
+      const gap = code ? raw.slice(cursor, sentence.start) : '';
+      const source = code ? raw.slice(sentence.start, end) : flipped?.sourceRaw ?? sentence.renderRaw ?? sentence.raw;
+      cursor = end;
+      return <Fragment key={sentence.index}>{gap}<StableSentence raw={source} translated={flipped?.targetRaw} indices={indices} index={sentence.index} language={language} code={code} selected={indices.some(index => selectedIndices.includes(index))} />{code ? null : ' '}</Fragment>;
+    });
+    return <>{rendered}{code ? raw.slice(cursor) : null}</>;
+  }
+  if (code) return <pre>{prose(sentences)}</pre>;
+  if (!blocks) return <p>{prose(sentences)}</p>;
+  return <TexList blocks={blocks} text={start => <p>{prose(byBlock.get(start) ?? [])}</p>} label={label => <TexContent raw={label} omitGraphics />} />;
 });

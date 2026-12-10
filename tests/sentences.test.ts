@@ -8,6 +8,7 @@ import { ProjectService } from '../electron/project';
 import { selectParagraph } from '../src/shared/review-selection';
 import { texTokens } from '../src/shared/tex';
 import { readable } from '../src/shared/manuscript-text';
+import { texListBlocks } from '../src/shared/tex-list';
 
 test('Japanese and English prose splits by sentence, retaining TeX math, decimals and abbreviations', () => {
   const raw = 'Fig. 2 shows $x=2.5$ and \\textit{a value}. We follow Smith et al. and use Eq.~(1). This is last.';
@@ -54,6 +55,26 @@ test('captionof and several figures keep their own sentence indices and surround
 \includegraphics{b}\caption{Three. Four.}`;
   const sentences = splitSentences(raw);
   assert.deepEqual(sentences.map(sentence => readable(sentence.renderRaw ?? sentence.raw)), ['Before.', 'One.', 'Two.', 'After.', 'Three.', 'Four.']);
+});
+
+test('list items retain their nested structure and separate sentence offsets without punctuation', () => {
+  const raw = String.raw`\begin{enumerate}
+\item \textsf{First term}
+
+\begin{itemize}
+\item Inner term $x^2$
+\end{itemize}
+\item[\textsf{Label}] Another term
+\end{enumerate}`;
+  const [list] = texListBlocks(raw)!;
+  assert.equal(list.kind, 'enumerate');
+  if (list.kind !== 'enumerate') return;
+  assert.equal(list.items[0].blocks[1].kind, 'itemize');
+  assert.equal(list.items[1].label, '\\textsf{Label}');
+  const sentences = splitSentences(raw);
+  assert.deepEqual(sentences.map(sentence => readable(sentence.raw)), ['First term', 'Inner term x^2', 'Another term']);
+  for (const sentence of sentences) assert.equal(raw.slice(sentence.start, sentence.end), sentence.raw);
+  assert.deepEqual(texTokens(sentences[0].raw), [{ kind: 'sans', value: 'First term' }]);
 });
 
 test('sentence alignment covers splits and merges without dropping or duplicating a sentence', () => {
