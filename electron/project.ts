@@ -11,6 +11,9 @@ import { hash, inside, matchSelection, portable, readManuscript } from './manusc
 import * as repository from './git';
 import { resolveSelection } from '../src/shared/review-selection';
 import { loadTexContext } from './tex-context';
+import { auxReferences } from './math-numbering';
+import { readable } from '../src/shared/manuscript-text';
+import { expandTexMacros, resolveTexReferences } from '../src/shared/tex';
 
 const exists = async (file: string) => stat(file).then(() => true, () => false);
 function languageCheck(language: string): asserts language is Language { if (language !== 'ja' && language !== 'en') throw new Error('言語が不正です。'); }
@@ -68,7 +71,29 @@ export class ProjectService {
         const times = await Promise.all([...new Set([...manuscript.files.keys(), ...tex.files.keys()])].map(async f => (await stat(await inside(this.root, f))).mtimeMs));
         stale = times.some(t => t > pdfTime!);
       }
-      documents[language] = { main, pdf, pdfTime, stale, paragraphs: manuscript.paragraphs, headings: manuscript.headings, tex: tex.context };
+      const aux = output.replace(/\.pdf$/i, '.aux');
+      if (await exists(path.join(this.root, aux))) {
+        const absolute = await inside(this.root, aux), info = await stat(absolute);
+        if (info.size < 5_000_000) {
+          const seen = new Set<string>();
+          let auxBytes = 0;
+          const readAux = async (file: string): Promise<Record<string, string>> => {
+            if (seen.size >= 100 || seen.has(file)) return {};
+            seen.add(file);
+            let resolved: string;
+            try { resolved = await inside(this.root, file); } catch (error: any) { if (error.code === 'ENOENT') return {}; throw error; }
+            const size = (await stat(resolved)).size;
+            if (size > 5_000_000 || auxBytes + size > 10_000_000) return {};
+            auxBytes += size;
+            const raw = await readFile(resolved, 'utf8'), labels = auxReferences(raw);
+            for (const input of raw.matchAll(/\\@input\s*\{([^}]+\.aux)\}/g)) Object.assign(labels, await readAux(portable(path.join(path.dirname(file), input[1]))));
+            return labels;
+          };
+          Object.assign(tex.context.references!, await readAux(aux));
+        }
+      }
+      const paragraphs = manuscript.paragraphs.map(paragraph => ({ ...paragraph, text: readable(resolveTexReferences(expandTexMacros(paragraph.raw, tex.context.macros), tex.context.references)) }));
+      documents[language] = { main, pdf, pdfTime, stale, paragraphs, headings: manuscript.headings, tex: tex.context };
     }
     let alignments: Alignment[] = [];
     for (const file of ['.transplate/alignment.json', '.transpalate/alignment.json']) {
@@ -142,7 +167,7 @@ export class ProjectService {
       try { source = matchSelection(document.paragraphs, request.quote, candidates); location = candidates?.size ? 'synctex' : 'text'; }
       catch { source = matchSelection(document.paragraphs, request.quote); location = 'text'; }
     }
-    return resolveSelection(source, other, project.alignments, request, location);
+    return resolveSelection(source, other, project.alignments, request, location, document.tex);
   }
 
   private async synctexCandidates(main: string, pdf: string, page: number, paragraphs: Project['documents']['ja']['paragraphs']) {

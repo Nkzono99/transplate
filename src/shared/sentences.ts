@@ -1,16 +1,20 @@
 import type { SentenceMatch } from './types';
+import { groupAt } from './tex';
+import { readable } from './manuscript-text';
 
 export interface Sentence {
   index: number;
   start: number;
   end: number;
   raw: string;
+  renderRaw?: string;
+  kind?: 'caption';
 }
 
 const abbreviations = /(?:\b(?:e\.g|i\.e|et\s+al|figs?|eqs?|refs?|secs?|dr|mr|mrs|prof|vs|approx|no|vol)|\b[A-Z])\.$/i;
 
 /** Keep TeX groups and mathematics intact; punctuation there is not a prose boundary. */
-export function splitSentences(raw: string): Sentence[] {
+function splitProse(raw: string): Sentence[] {
   const sentences: Sentence[] = [];
   let start = 0, braces = 0;
   let math = '';
@@ -54,6 +58,39 @@ export function splitSentences(raw: string): Sentence[] {
   return sentences;
 }
 
+/** Caption braces are structural: their prose still has ordinary sentence boundaries. */
+export function splitSentences(raw: string): Sentence[] {
+  const captions = /(?<!\\)\\caption(of)?\*?/g;
+  const result: Sentence[] = [];
+  let cursor = 0, found = false;
+  for (let match; (match = captions.exec(raw));) {
+    let at = captions.lastIndex;
+    if (match[1]) { const type = groupAt(raw, at); if (!type) continue; at = type.end; }
+    const short = groupAt(raw, at, '[', ']'); if (short) at = short.end;
+    const body = groupAt(raw, at); if (!body) continue;
+    const parts = splitProse(body.value); if (!parts.length) continue;
+    found = true;
+    const prefix = splitProse(raw.slice(cursor, match.index));
+    const trailing = prefix.at(-1);
+    const structural = trailing && !/[\p{L}\p{N}]/u.test(readable(trailing.raw)) ? prefix.pop() : undefined;
+    for (const part of prefix) result.push({ ...part, start: cursor + part.start, end: cursor + part.end });
+    const contentStart = body.end - body.value.length - 1;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const start = i === 0 ? structural ? cursor + structural.start : match.index : contentStart + part.start;
+      const end = i === parts.length - 1 ? body.end : contentStart + part.end;
+      result.push({ index: 0, start, end, raw: raw.slice(start, end), renderRaw: (i === 0 && structural ? `${structural.raw}\n` : '') + part.raw, kind: 'caption' });
+    }
+    cursor = body.end; captions.lastIndex = cursor;
+  }
+  if (!found) return splitProse(raw);
+  const suffix = raw.slice(cursor);
+  if (result.length && !/[\p{L}\p{N}]/u.test(readable(suffix))) {
+    const last = result.at(-1)!; last.end = raw.length; last.raw = raw.slice(last.start); last.renderRaw = (last.renderRaw ?? last.raw) + suffix;
+  } else for (const part of splitProse(suffix)) result.push({ ...part, start: cursor + part.start, end: cursor + part.end });
+  return result.map((sentence, index) => ({ ...sentence, index }));
+}
+
 const length = (raw: string) => Math.max(1, raw.replace(/\\[A-Za-z]+/g, '').replace(/[^\p{L}\p{N}]/gu, '').length);
 const anchors = (raw: string) => new Set(raw.match(/\\(?:cite\w*|(?:eq)?ref)\{[^}]*\}|\\[A-Za-z]{3,}|\d+(?:\.\d+)?/g) ?? []);
 
@@ -63,8 +100,8 @@ export function alignSentences(sourceRaw: string, targetRaw: string): SentenceMa
   const make = (i: number, a: number, j: number, b: number): SentenceMatch => ({
     sourceIndices: source.slice(i, i + a).map(s => s.index),
     targetIndices: target.slice(j, j + b).map(s => s.index),
-    sourceRaw: source.slice(i, i + a).map(s => s.raw).join(' '),
-    targetRaw: target.slice(j, j + b).map(s => s.raw).join(' '),
+    sourceRaw: source.slice(i, i + a).map(s => s.renderRaw ?? s.raw).join(' '),
+    targetRaw: target.slice(j, j + b).map(s => s.renderRaw ?? s.raw).join(' '),
     estimated: source.length !== 1 || target.length !== 1,
   });
   if (!source.length || !target.length) return [];

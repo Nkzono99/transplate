@@ -6,6 +6,8 @@ import os from 'node:os';
 import { splitSentences, alignSentences } from '../src/shared/sentences';
 import { ProjectService } from '../electron/project';
 import { selectParagraph } from '../src/shared/review-selection';
+import { texTokens } from '../src/shared/tex';
+import { readable } from '../src/shared/manuscript-text';
 
 test('Japanese and English prose splits by sentence, retaining TeX math, decimals and abbreviations', () => {
   const raw = 'Fig. 2 shows $x=2.5$ and \\textit{a value}. We follow Smith et al. and use Eq.~(1). This is last.';
@@ -29,6 +31,29 @@ test('ordered sentence matches isolate the requested sentence rather than the en
   assert.deepEqual(matches[1].sourceIndices, [1]);
   assert.equal(matches[1].targetRaw, 'Second sentence.');
   assert.equal(matches[1].estimated, true);
+});
+
+test('captions expose each sentence while retaining original offsets and one stable graphic', () => {
+  const raw = String.raw`\begin{figure}\includegraphics{plot}\caption[Short]{最初の文 $x=2.5$。次の\emph{文}を読む。最後の文。}\label{fig:plot}\end{figure}`;
+  const source = splitSentences(raw);
+  assert.equal(source.length, 3);
+  assert.ok(source.every(sentence => raw.slice(sentence.start, sentence.end) === sentence.raw));
+  assert.deepEqual(source.map(sentence => readable(sentence.renderRaw!)), ['最初の文 x=2.5。', '次の文を読む。', '最後の文。']);
+  const graphics = source.flatMap(sentence => texTokens(sentence.renderRaw!)).filter(piece => piece.kind === 'graphic');
+  assert.equal(graphics.length, 1);
+  assert.ok(!source.some(sentence => sentence.renderRaw?.includes('\\caption')));
+  const target = String.raw`\begin{figure}\includegraphics{english-plot}\caption{First sentence $x=2.5$. Read the next sentence. Last sentence.}\end{figure}`;
+  const pairs = alignSentences(raw, target);
+  assert.deepEqual(pairs[1].sourceIndices, [1]);
+  assert.equal(pairs[1].targetRaw, 'Read the next sentence.');
+  assert.ok(!pairs[1].sourceRaw.includes('includegraphics'));
+});
+
+test('captionof and several figures keep their own sentence indices and surrounding prose', () => {
+  const raw = String.raw`Before. \includegraphics{a}\captionof{figure}{One. Two.} After.
+\includegraphics{b}\caption{Three. Four.}`;
+  const sentences = splitSentences(raw);
+  assert.deepEqual(sentences.map(sentence => readable(sentence.renderRaw ?? sentence.raw)), ['Before.', 'One.', 'Two.', 'After.', 'Three.', 'Four.']);
 });
 
 test('sentence alignment covers splits and merges without dropping or duplicating a sentence', () => {

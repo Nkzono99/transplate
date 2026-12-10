@@ -24,13 +24,25 @@ y$ and \ensuremath{\alpha^2} are rendered.
 
 \begin{figure}[ht]
 \includegraphics[width=0.6\linewidth]{preview}
-\caption{A sample boundary response $x^2$.}
+\caption{A sample boundary response $x^2$. A second PDF caption sentence.}
 \end{figure}
 
 \begin{figure}[ht]
 \includegraphics[width=0.4\linewidth]{preview-image.svg}
-\caption{A raster preview caption.}
+\caption{A raster preview caption. A second raster caption.}
 \end{figure}
+
+\begin{equation}
+z = x+y\label{eq:preview}
+\end{equation}
+
+Reference to Equation \eqref{eq:preview}, with number \ref{eq:preview}.
+
+\begin{align}
+a &= b\label{eq:align-first}\\
+c &= d\notag\\
+e &= f\label{eq:align-last}
+\end{align}
 
 \subsection{Nested preview}
 Nested section text.
@@ -42,7 +54,7 @@ Unnumbered section text.
 \section{Appendix preview}
 Appendix section text.
 `;
-const previewTarget = previewSource.replace('The deliberately long original sentence occupies several lines of the paragraph so that a shorter translation should preserve the entire original footprint and every following character should keep its original position.', 'Short.').replace('A sample boundary response $x^2$.', 'Translated boundary caption $y^2$.').replace('A raster preview caption.', 'Translated raster caption.');
+const previewTarget = previewSource.replace('The deliberately long original sentence occupies several lines of the paragraph so that a shorter translation should preserve the entire original footprint and every following character should keep its original position.', 'Short.').replace('A sample boundary response $x^2$.', 'Translated boundary caption $y^2$.').replace('A raster preview caption.', 'Translated raster caption.').replace('A second PDF caption sentence.', 'Second translated PDF caption.').replace('A second raster caption.', 'Second translated raster caption.');
 await writeFile(path.join(root, 'manuscript/sections/preview-checks.tex'), previewSource);
 await writeFile(path.join(root, 'manuscript/en/sections/preview-checks.tex'), previewTarget);
 for (const language of ['ja','en']) {
@@ -104,6 +116,13 @@ async function setCommentFocus(enabled) {
   await window.waitForFunction(expected => localStorage.getItem('transplate.focusCommentOnSelect') === String(expected), enabled);
   await settings.getByRole('button', { name: '設定を閉じる' }).click();
 }
+async function setMouseMode(mode) {
+  await window.getByRole('button', { name: '設定と更新', exact: true }).click();
+  const settings = window.getByRole('dialog', { name: '設定と更新' });
+  await settings.getByLabel('マウス操作', { exact: true }).selectOption(mode);
+  await window.waitForFunction(mode => JSON.parse(localStorage.getItem('transplate.interaction')).mouse === mode, mode);
+  await settings.getByRole('button', { name: '設定を閉じる' }).click();
+}
 try {
   window = await app.firstWindow();
   await window.setViewportSize({ width: 1480, height: 900 });
@@ -121,28 +140,50 @@ try {
   assert.match(await window.locator('.outline').innerText(), /3\.1\s*Nested preview/);
   await window.getByPlaceholder('本文を検索').fill('3.1');
   await window.waitForFunction(() => document.querySelectorAll('[data-paragraph]').length === 1);
+  await window.locator('[data-paragraph]').scrollIntoViewIfNeeded();
   assert.match(await window.locator('[data-paragraph]').innerText(), /Nested section text/);
   await window.getByPlaceholder('本文を検索').fill('');
   await window.waitForFunction(() => document.querySelectorAll('[data-paragraph]').length > 6);
   const sentence = index => window.locator('[data-paragraph]').first().locator(`[data-sentence="${index}"]`);
-  await sentence(0).click({ modifiers: ['Shift'] });
+  const reader = window.getByRole('region', { name: '原稿の選択操作', exact: true });
+  await sentence(0).click();
+  await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-selected') === 'true');
+  assert.notEqual(await sentence(0).locator('.sentence-original').evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await window.locator('.sentence-flipped').count(), 0);
+  await reader.press('ArrowRight');
+  await window.waitForFunction(() => document.querySelector('[data-sentence="1"]')?.getAttribute('data-selected') === 'true');
+  await reader.press('Tab');
+  await window.waitForFunction(() => document.querySelector('[data-sentence="1"]')?.getAttribute('data-flipped') === 'true');
+  await reader.press('Tab');
+  await window.waitForFunction(() => !document.querySelector('.sentence-flipped'));
+  await reader.press('ArrowLeft');
+  await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-selected') === 'true');
+  await reader.press('Control+Shift+f');
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
+  await window.keyboard.type('Keyboard focus test.');
+  await window.keyboard.press('ArrowLeft');
+  assert.equal(await sentence(0).getAttribute('data-selected'), 'true', 'Editing a comment must not move the sentence cursor');
+  await window.keyboard.press('Control+A'); await window.keyboard.press('Backspace');
+  await window.keyboard.press('Control+Shift+f');
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
+  await sentence(0).click({ button: 'right' });
   await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-flipped') === 'true');
   assert.notEqual(await window.evaluate(() => document.activeElement?.getAttribute('aria-label')), '添削コメント', 'Reading must retain focus when automatic comment focus is off');
   assert.match(await sentence(0).innerText(), /We examine/);
   assert.match(await sentence(1).innerText(), /計算領域/);
-  await sentence(0).click({ modifiers: ['Shift'] });
+  await sentence(0).click({ button: 'right' });
   await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-flipped') === 'false');
   assert.match(await sentence(0).innerText(), /本研究では/);
   // Several sentences can flip within one paragraph; switching paragraphs restores the old one.
-  await sentence(0).click({ modifiers: ['Shift'] });
+  await sentence(0).click({ button: 'right' });
   await window.locator('.sentence-flipped').waitFor();
-  await sentence(1).click({ modifiers: ['Shift'] });
+  await sentence(1).click({ button: 'right' });
   await window.waitForFunction(() => document.querySelectorAll('.sentence-flipped').length === 2);
   const nextParagraph = window.locator('[data-paragraph]').nth(1);
-  await nextParagraph.locator('[data-sentence="0"]').click({ modifiers: ['Shift'] });
+  await nextParagraph.locator('[data-sentence="0"]').click({ button: 'right' });
   await window.waitForFunction(() => document.querySelectorAll('.sentence-flipped').length === 1 && document.querySelectorAll('[data-paragraph]')[1].querySelectorAll('.sentence-flipped').length === 1);
   assert.equal(await window.locator('[data-paragraph]').first().locator('.sentence-flipped').count(), 0);
-  await sentence(0).click({ modifiers: ['Shift'] });
+  await sentence(0).click({ button: 'right' });
   await window.waitForFunction(() => document.querySelectorAll('.sentence-flipped').length === 1 && document.querySelector('[data-paragraph]').querySelectorAll('.sentence-flipped').length === 1);
   assert.equal(await nextParagraph.locator('.sentence-flipped').count(), 0);
   assert.match(await sentence(1).innerText(), /計算領域/);
@@ -150,12 +191,12 @@ try {
   assert.equal(await window.locator('.sentence-flipped').count(), 0);
   await sentence(0).click();
   assert.equal(await window.locator('.sentence-flipped').count(), 0);
-  await window.getByRole('button', { name: 'クリック反転', exact: true }).click();
+  await setMouseMode('left-flip');
   await sentence(0).click();
   await window.locator('.sentence-flipped').waitFor();
   await sentence(0).click();
   await window.waitForFunction(() => !document.querySelector('.sentence-flipped'));
-  await window.getByRole('button', { name: 'クリック反転', exact: true }).click();
+  await setMouseMode('right-flip');
   const first = window.locator('[data-paragraph] p').first();
   // Comment focus is optional and supports a plain click without flipping.
   await setCommentFocus(true);
@@ -166,12 +207,12 @@ try {
   await window.keyboard.type('Typing immediately after a sentence click.');
   assert.equal(await window.getByLabel('添削コメント', { exact: true }).inputValue(), 'Typing immediately after a sentence click.');
   await window.keyboard.press('Control+A'); await window.keyboard.press('Backspace');
-  await window.getByRole('button', { name: 'クリック反転', exact: true }).click();
+  await setMouseMode('left-flip');
   await sentence(0).click();
   await window.locator('.sentence-flipped').waitFor();
   await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
   await window.keyboard.press('Escape');
-  await window.getByRole('button', { name: 'クリック反転', exact: true }).click();
+  await setMouseMode('right-flip');
   await setCommentFocus(false);
   const point = await first.evaluate(element => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT); const node = walker.nextNode();
@@ -218,35 +259,53 @@ try {
   await text.click();
   await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
   assert.equal(await window.locator('.pdf-sentence-flip').count(), 0);
-  await text.click({ modifiers: ['Shift'] });
+  await text.click({ button: 'right' });
   await window.locator('.pdf-sentence-flip').waitFor();
   await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
   await setCommentFocus(false);
   assert.match(await window.locator('.pdf-flip-text').innerText(), /^本研究では/);
   assert.ok(!(await window.locator('.pdf-flip-text').innerText()).includes('計算領域を広げる'));
-  await window.locator('.pdf-flip-text').click({ modifiers: ['Shift'] });
+  await window.locator('.pdf-flip-text').click({ button: 'right' });
+  await window.waitForFunction(() => !document.querySelector('.pdf-sentence-flip'));
   assert.equal(await window.locator('.pdf-sentence-flip').count(), 0);
+  await reader.press('ArrowDown');
+  await window.waitForFunction(() => document.querySelector('.source-quote p')?.textContent.startsWith('We compare enlarging') && document.querySelectorAll('.pdf-selection-mark').length >= 2);
+  await reader.press('Tab');
+  await window.locator('.pdf-sentence-flip').waitFor();
+  assert.match(await window.locator('.pdf-flip-text').innerText(), /^計算領域を広げる/);
+  await reader.press('Tab');
+  await window.waitForFunction(() => !document.querySelector('.pdf-sentence-flip'));
   // Clicking a line-wrapped second sentence selects only that complete sentence.
-  await window.locator('.textLayer span').filter({ hasText: 'We compare enlarging' }).first().click({ modifiers: ['Shift'] });
+  await window.locator('.textLayer span').filter({ hasText: 'We compare enlarging' }).first().click({ button: 'right' });
   await window.locator('.pdf-sentence-flip').waitFor();
   assert.match(await window.locator('.pdf-flip-text').innerText(), /^計算領域を広げる/);
   assert.ok(!(await window.locator('.pdf-flip-text').innerText()).includes('後者を使うと'));
   assert.ok(await window.locator('.pdf-sentence-mark').count() >= 2);
   // PDF flips follow the source paragraph, including paragraphs continued on the next page.
   const introSentence = window.locator('.pdf-page[data-page="1"] .textLayer span').filter({ hasText: 'Particle simulations use fine grids' });
-  await introSentence.click({ modifiers: ['Shift'] });
+  await introSentence.click({ button: 'right' });
   await window.waitForFunction(() => document.querySelectorAll('.pdf-sentence-flip').length === 1 && document.querySelector('.pdf-flip-text')?.textContent.startsWith('粒子シミュレーション'));
   const secondPage = window.locator('.pdf-page[data-page="2"]');
   await secondPage.scrollIntoViewIfNeeded();
-  await secondPage.locator('.textLayer span').filter({ hasText: 'Conditions imposed at the domain boundary' }).click({ modifiers: ['Shift'] });
+  await secondPage.locator('.textLayer span').filter({ hasText: 'Conditions imposed at the domain boundary' }).click({ button: 'right' });
   await window.waitForFunction(() => document.querySelectorAll('.pdf-sentence-flip').length === 2);
   assert.equal(await window.locator('.pdf-page[data-page="1"] .pdf-sentence-flip').count(), 1);
-  await secondPage.locator('.textLayer span').filter({ hasText: 'Enlarging the domain reduces boundary effects' }).click({ modifiers: ['Shift'] });
+  await secondPage.locator('.textLayer span').filter({ hasText: 'Enlarging the domain reduces boundary effects' }).click({ button: 'right' });
   await window.waitForFunction(() => document.querySelectorAll('.pdf-sentence-flip').length === 1 && document.querySelector('.pdf-flip-text')?.textContent.startsWith('領域を十分に'));
   assert.equal(await window.locator('.pdf-page[data-page="1"] .pdf-sentence-flip').count(), 0);
-  await introSentence.click({ modifiers: ['Shift'] });
+  await introSentence.click({ button: 'right' });
   await window.waitForFunction(() => document.querySelectorAll('.pdf-sentence-flip').length === 1 && document.querySelector('.pdf-flip-text')?.textContent.startsWith('粒子シミュレーション'));
   assert.equal(await secondPage.locator('.pdf-sentence-flip').count(), 0, 'Returning to a paragraph must not resurrect its old sentence flips');
+  await reader.press('ArrowDown');
+  await window.waitForFunction(() => document.querySelector('.source-quote p')?.textContent.startsWith('However, electric fields'));
+  await reader.press('ArrowDown');
+  await window.waitForFunction(() => document.querySelector('.source-quote p')?.textContent.startsWith('Conditions imposed') && !!document.querySelector('.pdf-page[data-page="2"] .pdf-selection-mark'));
+  await reader.press('Tab');
+  await window.waitForFunction(() => document.querySelectorAll('.pdf-sentence-flip').length === 2);
+  await reader.press('ArrowDown');
+  await window.waitForFunction(() => document.querySelector('.source-quote p')?.textContent.startsWith('Enlarging the domain'));
+  await reader.press('Tab');
+  await window.waitForFunction(() => document.querySelectorAll('.pdf-sentence-flip').length === 1 && document.querySelector('.pdf-flip-text')?.textContent.startsWith('領域を十分に'));
   await window.keyboard.press('Escape');
   await window.waitForFunction(() => !document.querySelector('.pdf-sentence-flip'));
   assert.equal(await window.locator('.pdf-sentence-flip').count(), 0);
@@ -287,7 +346,7 @@ try {
   await layout.scrollIntoViewIfNeeded();
   const follower = layout.locator('[data-sentence="2"]');
   const before = await follower.boundingBox();
-  await layout.locator('[data-sentence="1"]').click({ modifiers: ['Shift'] });
+  await layout.locator('[data-sentence="1"]').click({ button: 'right' });
   await window.waitForFunction(() => [...document.querySelectorAll('.sentence-flipped')].some(e => e.getAttribute('data-layout') === 'preserved'));
   const after = await follower.boundingBox();
   assert.ok(Math.abs(before.x - after.x) < .75 && Math.abs(before.y - after.y) < .75, `Following text moved: ${JSON.stringify({ before, after })}`);
@@ -314,17 +373,29 @@ try {
     window.figureProbe.observer = observer;
   });
   const figureParagraph = window.locator('.paper [data-paragraph]').filter({ has: window.locator('.embedded-figure[data-figure="preview"]') });
-  await figureParagraph.locator('.figure-prose').filter({ hasText: 'A sample boundary response' }).click({ modifiers: ['Shift'] });
+  await figureParagraph.locator('.figure-prose').filter({ hasText: 'A sample boundary response' }).click({ button: 'right' });
   await window.waitForFunction(() => document.querySelector('.paper')?.textContent.includes('Translated boundary caption'));
   assert.equal(await figureParagraph.locator('canvas').count(), 1, 'Caption flip duplicated the figure');
   assert.equal(await window.locator('.translation-card .embedded-figure').count(), 0);
   assert.ok(await figureHost.locator('canvas').evaluate(canvas => canvas === window.figureProbe.canvas));
-  await figureParagraph.locator('.figure-prose').filter({ hasText: 'Translated boundary caption' }).click({ modifiers: ['Shift'] });
+  await figureParagraph.locator('.figure-prose').filter({ hasText: 'Translated boundary caption' }).click({ button: 'right' });
+  await figureParagraph.locator('[data-sentence="1"]').click();
+  await window.waitForFunction(() => document.querySelector('.source-quote p')?.textContent === 'A second PDF caption sentence.');
+  assert.equal(await figureParagraph.locator('[data-sentence="0"]').getAttribute('data-selected'), 'false');
+  assert.equal(await figureParagraph.locator('[data-sentence="1"]').getAttribute('data-selected'), 'true');
+  await reader.press('Tab');
+  await window.waitForFunction(() => document.querySelector('.paper')?.textContent.includes('Second translated PDF caption'));
+  assert.match(await figureParagraph.innerText(), /A sample boundary response/);
+  assert.ok(await figureHost.locator('canvas').evaluate(canvas => canvas === window.figureProbe.canvas));
+  await reader.press('Tab');
   const rasterParagraph = window.locator('.paper [data-paragraph]').filter({ has: window.locator('.embedded-figure[data-figure="preview-image.svg"]') });
-  await rasterParagraph.locator('.figure-prose').filter({ hasText: 'A raster preview caption' }).click({ modifiers: ['Shift'] });
+  await rasterParagraph.locator('.figure-prose').filter({ hasText: 'A raster preview caption' }).click({ button: 'right' });
   await window.waitForFunction(() => document.querySelector('.paper')?.textContent.includes('Translated raster caption'));
   assert.ok(await rasterHost.locator('img').evaluate(image => image === window.figureProbe.image));
-  await rasterParagraph.locator('.figure-prose').filter({ hasText: 'Translated raster caption' }).click({ modifiers: ['Shift'] });
+  await rasterParagraph.locator('.figure-prose').filter({ hasText: 'Translated raster caption' }).click({ button: 'right' });
+  const equation = window.locator('.paper [data-paragraph]').filter({ hasText: 'Reference to Equation' });
+  assert.match(await equation.innerText(), /Reference to Equation \(2\), with number 2/);
+  assert.deepEqual(await window.locator('.paper .equation-tags').allTextContents(), ['(1)', '(2)', '(3)(4)']);
   await window.locator('.paper').evaluate(paper => {
     const distance = document.createElement('div'); distance.dataset.figureTestDistance = 'true'; distance.style.height = '4000px'; paper.prepend(distance);
   });
@@ -339,7 +410,7 @@ try {
   assert.equal(await window.evaluate(() => window.figureProbe.changes), 0, 'Reusing a figure must retain its pixels and source');
   await window.evaluate(() => window.figureProbe.observer.disconnect());
   await window.locator('[data-figure-test-distance]').evaluate(element => element.remove());
-  await layout.locator('[data-sentence="1"]').click({ modifiers: ['Shift'] });
+  await layout.locator('[data-sentence="1"]').click({ button: 'right' });
   await window.waitForFunction(() => [...document.querySelectorAll('.sentence-flipped')].some(e => e.getAttribute('data-layout') === 'preserved'));
   assert.equal(await window.locator('.document-area .document-toolbar,.document-area .reading-bar').count(), 0);
   // Offscreen containment must preserve the original paragraph geometry and controls.
@@ -409,6 +480,12 @@ try {
   // Restarting/reloading restores drafts and preferences without enabling update networking.
   await window.getByRole('button', { name: '設定と更新', exact: true }).click();
   const settings = window.getByRole('dialog', { name: '設定と更新' });
+  await settings.getByRole('button', { name: '選択した文を反転のキー', exact: true }).click();
+  await window.keyboard.press('ArrowUp');
+  await settings.getByRole('alert').filter({ hasText: '別の操作' }).waitFor();
+  await window.keyboard.press('t');
+  await settings.getByRole('button', { name: '原稿とコメントのフォーカス切替のキー', exact: true }).click();
+  await window.keyboard.press('Alt+c');
   await settings.getByRole('switch', { name: '文の選択後にコメント欄へフォーカス', exact: true }).click();
   await settings.getByRole('switch', { name: 'バックグラウンドで自動更新' }).click();
   await window.waitForFunction(async () => (await window.transplate.updates()).background);
@@ -420,12 +497,26 @@ try {
   await window.reload();
   await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === 'Draft written immediately before reload.');
   assert.equal((await window.evaluate(() => window.transplate.updates())).background, true);
+  await window.getByLabel('添削コメント', { exact: true }).focus();
+  await window.keyboard.press('Alt+c');
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
+  await window.keyboard.press('t');
+  await window.waitForFunction(() => !!document.querySelector('.sentence-flipped'));
+  await window.keyboard.press('t');
+  await window.waitForFunction(() => !document.querySelector('.sentence-flipped'));
   await window.setViewportSize({ width: 1020, height: 640 });
   assert.ok(await window.locator('.project-title').isVisible(), 'project title must survive a short display');
   await window.getByRole('button', { name: '設定と更新', exact: true }).click();
   await window.getByRole('dialog', { name: '設定と更新' }).waitFor();
   assert.equal(await window.getByRole('switch', { name: '文の選択後にコメント欄へフォーカス', exact: true }).isChecked(), true);
+  assert.equal(await window.getByRole('button', { name: '選択した文を反転のキー', exact: true }).innerText(), 'T');
+  assert.equal(await window.getByRole('button', { name: '原稿とコメントのフォーカス切替のキー', exact: true }).innerText(), 'Alt＋C');
+  await window.getByRole('button', { name: '操作設定を初期値に戻す', exact: true }).click();
+  await window.getByLabel('原稿で矢印・反転キーを使う', { exact: true }).uncheck();
   await window.getByRole('button', { name: '設定を閉じる' }).click();
+  const selectedBeforeDisabledKeys = await window.locator('.source-quote p').innerText();
+  await reader.press('ArrowDown');
+  assert.equal(await window.locator('.source-quote p').innerText(), selectedBeforeDisabledKeys);
   assert.deepEqual(errors, []);
   console.log(`Desktop smoke passed: click/Shift flipping, comment without flipping, stable sentence layout, math/units/macros, PDF/SVG figures, project switching with drafts, Git review workflow.\nArtifacts: artifacts/review-ja.png, artifacts/review-en-pdf.png, artifacts/preview-figures.png\nTemporary project: ${root}`);
 } catch (error) {

@@ -5,10 +5,10 @@ import type { Language } from '../shared/types';
 import { useTypesetting } from './PreviewContext';
 import { Figure } from './Figure';
 
-const MathPiece = memo(function MathPiece({ value, display }: { value: string; display: boolean }) {
+const MathPiece = memo(function MathPiece({ value, display, tags }: { value: string; display: boolean; tags?: string[] }) {
   const expression = value.replace(/\\(?:textcolor|colorbox)\s*\{[^}]*\}/g, '');
   const html = mathRenderer.render(expression, display);
-  return <span className={display ? 'display-math' : 'inline-math'} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <span className={display ? 'display-math' : 'inline-math'}><span dangerouslySetInnerHTML={{ __html: html }} />{tags && <span className="equation-tags">{tags.map((tag, index) => <span key={index}>{tag}</span>)}</span>}</span>;
 });
 
 function TokenPieces({ pieces, language, omitGraphics = false }: { pieces: TexToken[]; language: Language; omitGraphics?: boolean }) {
@@ -17,7 +17,7 @@ function TokenPieces({ pieces, language, omitGraphics = false }: { pieces: TexTo
     if (piece.kind === 'graphic') return omitGraphics ? null : <Figure key={index} path={piece.value} options={piece.options} language={language} />;
     if (piece.kind === 'sup') return <sup key={index}><TexContent raw={piece.value} language={language} omitGraphics={omitGraphics} /></sup>;
     if (piece.kind === 'sub') return <sub key={index}><TexContent raw={piece.value} language={language} omitGraphics={omitGraphics} /></sub>;
-    return <MathPiece key={index} value={piece.value} display={!!piece.display} />;
+    return <MathPiece key={index} value={piece.value} display={!!piece.display} tags={piece.tags} />;
   })}</>;
 }
 function graphicGroups(pieces: TexToken[]) {

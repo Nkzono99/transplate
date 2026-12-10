@@ -1,8 +1,9 @@
-import type { Alignment, Paragraph, Project, SelectionRequest, SelectionResult, SentenceMatch } from './types';
+import type { Alignment, Paragraph, Project, SelectionRequest, SelectionResult, SentenceMatch, TexContext } from './types';
 import { normalize, readable } from './manuscript-text';
 import { alignSentences, splitSentences, type Sentence } from './sentences';
+import { expandTexMacros, resolveTexReferences } from './tex';
 
-type SentenceData = { raw: string; sentences: Sentence[]; normalized?: string[]; target?: Paragraph; targetRaw?: string; pairs?: SentenceMatch[] };
+type SentenceData = { raw: string; sentences: Sentence[]; normalized?: string[]; context?: TexContext; target?: Paragraph; targetRaw?: string; pairs?: SentenceMatch[] };
 const sentenceData = new WeakMap<Paragraph, SentenceData>();
 const paragraphIndexes = new WeakMap<Project, Map<string, Paragraph>>();
 function dataFor(source: Paragraph) {
@@ -44,14 +45,16 @@ export function findCounterpart(source: Paragraph, other: Paragraph[], alignment
   return { target, candidates: options(source.key), match: target ? 'estimated' : 'none' };
 }
 
-export function resolveSelection(source: Paragraph, other: Paragraph[], alignments: Alignment[], request: SelectionRequest, location: SelectionResult['location'] = 'paragraph'): SelectionResult {
+export function resolveSelection(source: Paragraph, other: Paragraph[], alignments: Alignment[], request: SelectionRequest, location: SelectionResult['location'] = 'paragraph', context?: TexContext): SelectionResult {
     const counterpart = findCounterpart(source, other, alignments);
     const cached = dataFor(source);
+    if (cached.context !== context) { cached.context = context; cached.normalized = undefined; }
+    const textOf = (raw: string) => readable(resolveTexReferences(expandTexMacros(raw, context?.macros), context?.references));
     const sourceSentences = cached.sentences;
     let indices = request.sentenceIndices;
     if (indices && (!indices.length || indices.some(i => !Number.isInteger(i) || i < 0 || i >= sourceSentences.length))) throw new Error('文を選び直してください。');
     if (!indices) {
-      const text = cached.normalized ??= sourceSentences.map(s => normalize(readable(s.raw)));
+      const text = cached.normalized ??= sourceSentences.map(s => normalize(textOf(s.renderRaw ?? s.raw)));
       const needle = normalize(request.quote);
       const start = needle ? text.join('').indexOf(needle) : -1;
       let offset = 0;
@@ -66,10 +69,10 @@ export function resolveSelection(source: Paragraph, other: Paragraph[], alignmen
     }
     const sentences = counterpart.target ? cached.pairs!.filter(pair => pair.sourceIndices.some(i => indices!.includes(i))) : [];
     if (request.interaction === 'flip' && counterpart.target && !sentences.length) throw new Error('選択した文を特定できません。本文ビューで文をクリックしてください。');
-    const selectedSource = sourceSentences.filter(sentence => indices!.includes(sentence.index)).map(sentence => readable(sentence.raw)).join(' ');
+    const selectedSource = sourceSentences.filter(sentence => indices!.includes(sentence.index)).map(sentence => textOf(sentence.renderRaw ?? sentence.raw)).join(' ');
     const requestedQuote = normalize(request.quote);
-    const quote = request.interaction === 'flip' && sentences.length ? sentences.map(pair => readable(pair.sourceRaw)).join(' ') : request.sentenceIndices && (!requestedQuote || !normalize(source.text).includes(requestedQuote)) ? selectedSource : request.quote;
-    return { source, ...counterpart, quote: quote.slice(0, 8000), location, sentences };
+    const quote = request.interaction === 'flip' && sentences.length ? sentences.map(pair => textOf(pair.sourceRaw)).join(' ') : request.sentenceIndices && (!requestedQuote || !normalize(source.text).includes(requestedQuote)) ? selectedSource : request.quote;
+    return { source, ...counterpart, quote: quote.slice(0, 8000), location, sentences, selectedIndices: indices };
 }
 
 export function selectParagraph(project: Project, request: SelectionRequest): SelectionResult {
@@ -77,5 +80,5 @@ export function selectParagraph(project: Project, request: SelectionRequest): Se
   if (!index) { index = new Map([...project.documents.ja.paragraphs, ...project.documents.en.paragraphs].map(p => [p.id, p])); paragraphIndexes.set(project, index); }
   const source = request.paragraphId ? index.get(request.paragraphId) : undefined;
   if (!source || source.language !== request.language) throw new Error('段落を選び直してください。');
-  return resolveSelection(source, project.documents[request.language === 'ja' ? 'en' : 'ja'].paragraphs, project.alignments, request);
+  return resolveSelection(source, project.documents[request.language === 'ja' ? 'en' : 'ja'].paragraphs, project.alignments, request, 'paragraph', project.documents[request.language].tex);
 }

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useDeferredValue } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
-import type { Language, PdfSource, Paragraph, Project, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading } from './shared/types';
+import type { Language, PdfSource, Paragraph, Project, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
 import appIcon from './assets/app-icon.svg';
@@ -10,6 +10,10 @@ import { ReaderBody, type SentenceFlips } from './components/ReaderBody';
 import { selectParagraph } from './shared/review-selection';
 import { alignSentences } from './shared/sentences';
 import { PreviewProvider } from './components/PreviewContext';
+import { readInteraction, mouseFlips, selectionContainsPoint, shortcut, shortcutLabel } from './shared/interaction';
+import { splitSentences } from './shared/sentences';
+import { readable } from './shared/manuscript-text';
+import { resolveTexReferences } from './shared/tex';
 const PdfViewer = lazy(() => import('./components/PdfViewer').then(module => ({ default: module.PdfViewer })));
 
 const api = window.transplate;
@@ -33,7 +37,7 @@ export function App() {
   const [selection, setSelection] = useState<SelectionResult | null>(null);
   const [flips, setFlips] = useState<SentenceFlips>({});
   const [flipReset, setFlipReset] = useState(0);
-  const [clickToFlip, setClickToFlip] = useState(() => (localStorage.getItem('transplate.clickToFlip') ?? localStorage.getItem('transpalate.clickToFlip')) === 'true');
+  const [interaction, setInteraction] = useState(() => readInteraction(localStorage.getItem('transplate.interaction')));
   const [focusCommentOnSelect, setFocusCommentOnSelect] = useState(() => localStorage.getItem('transplate.focusCommentOnSelect') === 'true');
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [projectPicker, setProjectPicker] = useState(false);
@@ -65,7 +69,14 @@ export function App() {
   const sequence = useRef(0);
   const shifted = useRef(false);
   const selectionInput = useRef<HTMLTextAreaElement>(null);
+  const documentArea = useRef<HTMLDivElement>(null);
+  const pdfCommandSequence = useRef(0);
+  const [pdfCommand, setPdfCommand] = useState<PdfKeyboardCommand>();
   const doc = project?.documents[language];
+  const navigation = useMemo(() => (doc?.paragraphs ?? []).flatMap(paragraph => splitSentences(paragraph.raw).flatMap(sentence => {
+    const quote = readable(resolveTexReferences(sentence.renderRaw ?? sentence.raw, doc?.tex?.references));
+    return /[\p{L}\p{N}]/u.test(quote) ? [{ paragraph, index: sentence.index, quote }] : [];
+  })), [doc?.paragraphs, doc?.tex]);
   const draftKey = selection ? `${selection.source.id}:${selection.sentences.flatMap(match => match.sourceIndices).join(',') || 'paragraph'}` : '';
   const other = language === 'ja' ? 'en' : 'ja';
   currentView.current = project ? { root: project.root, language, mode, drafts: drafts.current, selection, zoom } : null;
@@ -142,6 +153,13 @@ export function App() {
   }, []);
   useEffect(() => {
     function down(event: KeyboardEvent) {
+      if (!modal && !showUpdates && shortcut(event) === interaction.focus) {
+        event.preventDefault(); if (event.repeat) return;
+        if (document.activeElement === selectionInput.current) documentArea.current?.focus({ preventScroll: true });
+        else if (selection && documentArea.current?.contains(document.activeElement)) selectionInput.current?.focus({ preventScroll: true });
+        else documentArea.current?.focus({ preventScroll: true });
+        return;
+      }
       if (event.key === 'Shift') setShift(true);
       if (event.key === 'Escape' && !modal) { setCommentAction(null); setProjectPicker(false); ++sequence.current; setFlips({}); setFlipReset(value => value + 1); setSelection(null); window.getSelection()?.removeAllRanges(); }
       if ((event.ctrlKey || event.metaKey) && event.key === 'o') { event.preventDefault(); if (api && !busy) void openProject(); }
@@ -150,7 +168,7 @@ export function App() {
     const blur = () => setShift(false);
     window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
-  }, [busy, perform, modal]);
+  }, [busy, perform, modal, showUpdates, interaction.focus, selection]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4500); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => {
     let canceled = false; setPdf(null);
@@ -158,7 +176,7 @@ export function App() {
     return () => { canceled = true; };
   }, [project?.root, language, doc?.pdfTime, mode, assetVersion]);
 
-  useEffect(() => { localStorage.setItem('transplate.clickToFlip', String(clickToFlip)); }, [clickToFlip]);
+  useEffect(() => { localStorage.setItem('transplate.interaction', JSON.stringify(interaction)); }, [interaction]);
   useEffect(() => { localStorage.setItem('transplate.focusCommentOnSelect', String(focusCommentOnSelect)); }, [focusCommentOnSelect]);
   useEffect(() => { if (api) api.recent().then(setRecentProjects).catch(() => {}); }, [project?.root]);
   useEffect(() => {
@@ -186,14 +204,14 @@ export function App() {
     setFlips(previous => Object.fromEntries(Object.entries(previous).filter(([id, entry]) => paragraphs.some(p => p.id === id && p.hash === entry.hash) && paragraphs.some(p => p.id === entry.targetId && p.hash === entry.targetHash))));
   }, [project]);
 
-  const choose = useCallback(async (request: SelectionRequest, focus = false) => {
+  const choose = useCallback(async (request: SelectionRequest, focus?: boolean) => {
     if (!api || busy) return;
     const id = ++sequence.current;
     try {
       const result = request.paragraphId && project ? selectParagraph(project, request) : await api.select(request);
       if (id !== sequence.current) return;
       setSelection(result); setSideTab('review'); setError('');
-      if (request.interaction === 'flip' && request.paragraphId && result.target && result.sentences.length) {
+      if (request.interaction === 'flip' && request.paragraphId && !(mode === 'pdf' && pdf) && result.target && result.sentences.length) {
         const target = result.target;
         setFlips(previous => {
           let matches = previous[result.source.id]?.hash === result.source.hash ? previous[result.source.id].matches : [];
@@ -206,34 +224,36 @@ export function App() {
         });
       }
       if (request.interaction === 'flip') window.getSelection()?.removeAllRanges();
-      if (focus || focusCommentOnSelect) requestAnimationFrame(() => {
-        if (id === sequence.current && !document.querySelector('[role="dialog"]')) selectionInput.current?.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        if (id === sequence.current && !document.querySelector('[role="dialog"]')) (focus ?? focusCommentOnSelect ? selectionInput.current : documentArea.current)?.focus({ preventScroll: true });
       });
       return result;
     } catch (err) { if (id === sequence.current) setError((err as Error).message); }
-  }, [busy, project, focusCommentOnSelect]);
+  }, [busy, project, focusCommentOnSelect, mode, pdf]);
 
   const offerComment = useCallback((request: SelectionRequest, point: { x: number; y: number }) => {
-    if (focusCommentOnSelect) { void choose({ ...request, interaction: undefined }); return; }
+    void choose({ ...request, interaction: undefined });
+    if (focusCommentOnSelect) return;
     setCommentAction({ request: { ...request, interaction: undefined }, x: Math.min(window.innerWidth - 120, Math.max(10, point.x)), y: Math.min(window.innerHeight - 50, point.y + 7) });
   }, [focusCommentOnSelect, choose]);
   const beginComment = useCallback(async (request: SelectionRequest) => {
     setCommentAction(null);
     await choose({ ...request, interaction: undefined }, true);
   }, [choose]);
-  function onReaderSelect(event: React.MouseEvent<HTMLElement>) {
+  function onReaderSelect(event: React.MouseEvent<HTMLElement>, right = false) {
+    if (!right && event.button !== 0) return false;
     const modifier = shifted.current || event.shiftKey;
     shifted.current = false;
-    if ((event.target as Element).closest('button,.embedded-figure')) return;
+    if ((event.target as Element).closest('button,.embedded-figure')) return false;
     const picked = window.getSelection();
     const element = (node: Node) => (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest<HTMLElement>('[data-paragraph]');
     let paragraph: HTMLElement | null | undefined;
     let spans: HTMLElement[] = [];
-    const dragging = !!picked?.rangeCount && !picked.isCollapsed;
+    const dragging = !!picked?.rangeCount && !picked.isCollapsed && (!right || selectionContainsPoint(picked, event.clientX, event.clientY));
     if (dragging) {
       const range = picked!.getRangeAt(0);
       const start = element(range.startContainer), end = element(range.endContainer);
-      if (!start || start !== end) return;
+      if (!start || start !== end) return false;
       paragraph = start;
       spans = [...start.querySelectorAll<HTMLElement>('[data-sentence]')].filter(span => range.intersectsNode(span));
     } else {
@@ -242,12 +262,40 @@ export function App() {
       if (sentence) spans = [sentence];
     }
     const indices = [...new Set(spans.flatMap(span => (span.dataset.sourceIndices ?? '').split(',').map(Number)))];
-    if (!paragraph || !indices.length) return;
-    const request: SelectionRequest = { language, paragraphId: paragraph.dataset.paragraph, quote: picked?.toString() ?? '', sentenceIndices: indices };
-    if (dragging && !modifier) {
+    if (!paragraph || !indices.length) return false;
+    const request: SelectionRequest = { language, paragraphId: paragraph.dataset.paragraph, quote: dragging ? picked!.toString() : '', sentenceIndices: indices };
+    if (dragging && !modifier && !right) {
       const rect = picked!.getRangeAt(0).getBoundingClientRect(); offerComment(request, { x: rect.left, y: rect.bottom });
-    } else if (modifier || clickToFlip) void choose({ ...request, interaction: 'flip' });
-    else if (focusCommentOnSelect) void choose(request);
+    } else void choose({ ...request, interaction: mouseFlips(interaction.mouse, right, modifier) ? 'flip' : undefined });
+    return true;
+  }
+
+  async function navigateSentence(direction: number, flip = false) {
+    window.getSelection()?.removeAllRanges();
+    const allowed = mode === 'pdf' && pdf ? navigation : navigation.filter(item => document.getElementById(item.paragraph.id));
+    if (!allowed.length) return;
+    const selected = selection?.selectedIndices ?? selection?.sentences.flatMap(match => match.sourceIndices) ?? [];
+    const positions = allowed.flatMap((item, index) => item.paragraph.id === selection?.source.id && selected.includes(item.index) ? [index] : []);
+    let position = direction > 0 ? positions.at(-1) : positions[0];
+    if (position === undefined) {
+      const visible = allowed.findIndex(item => { const node = document.getElementById(item.paragraph.id); return node && node.getBoundingClientRect().bottom >= (documentArea.current?.getBoundingClientRect().top ?? 0); });
+      position = Math.max(0, visible);
+    } else if (direction) position = Math.max(0, Math.min(allowed.length - 1, position + direction));
+    const item = allowed[position];
+    const indices = flip && selection?.source.id === item.paragraph.id && selected.length ? selected : [item.index];
+    const result = await choose({ language, paragraphId: item.paragraph.id, sentenceIndices: indices, quote: item.quote, interaction: flip ? 'flip' : undefined }, false);
+    if (!result) return;
+    if (mode === 'pdf' && pdf) setPdfCommand({ id: ++pdfCommandSequence.current, data: pdf, selection: result, quote: item.quote, flip, direction });
+    else requestAnimationFrame(() => document.getElementById(item.paragraph.id)?.querySelector(`[data-sentence="${item.index}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
+  }
+  function onDocumentKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (!interaction.keyboard || modal || showUpdates || (event.target as Element).closest('input,textarea,select,button,[contenteditable=true]')) return;
+    const key = shortcut(event.nativeEvent);
+    const defaultArrows = interaction.previous === 'ArrowUp' && interaction.next === 'ArrowDown';
+    const previous = key === interaction.previous || defaultArrows && key === 'ArrowLeft';
+    const next = key === interaction.next || defaultArrows && key === 'ArrowRight';
+    if (previous || next) { event.preventDefault(); void navigateSentence(previous ? -1 : 1); }
+    else if (key === interaction.flip && selection) { event.preventDefault(); if (!event.repeat) void navigateSentence(0, true); }
   }
 
   async function saveComment(body: string) {
@@ -317,15 +365,15 @@ export function App() {
       <p className="welcome-copy">数式も、文脈も、そのままに。<br />日本語と英語を行き来しながら、論文に言葉を添える。</p>
       <div className="welcome-buttons"><button className="button-dark large" disabled={!api || !!busy} onClick={() => void openProject()}><FolderOpen size={18} />原稿フォルダーを開く<ArrowUpRight size={16} /></button><button className="button-outline large" disabled={!api || !!busy} onClick={() => setModal('clone')}><Github size={17} />GitHub からクローン</button></div>
       {!api && <p className="browser-note">デスクトップアプリで利用できます。ターミナルで <code>npm run dev</code> を実行してください。</p>}
-      <div className="welcome-example"><div className="example-label"><span>日本語原稿</span><span><kbd>Shift</kbd> ＋ クリック・選択</span></div><p>本研究では、<mark>境界条件が計算結果に与える影響</mark>を調べた。</p><div className="example-translation"><Languages size={17} /><div><small>ENGLISH · 対応する文章</small><p>We examine the effect of boundary conditions on the simulation results.</p></div></div><div className="example-foot"><MessageSquare size={14} />コメントは、いま読んでいる言語の TeX 原稿に。</div></div>
-      <button className="quiet" onClick={() => setShowUpdates(true)}><Settings size={14} />設定と更新</button><div className="welcome-bottom"><span>01 <strong>TeX をレンダリング</strong></span><span>02 <strong>Shift で対訳を確認</strong></span><span>03 <strong>添削して Git へ</strong></span></div>
+      <div className="welcome-example"><div className="example-label"><span>日本語原稿</span><span>左クリックで選択 · 右クリックで反転</span></div><p>本研究では、<mark>境界条件が計算結果に与える影響</mark>を調べた。</p><div className="example-translation"><Languages size={17} /><div><small>ENGLISH · 対応する文章</small><p>We examine the effect of boundary conditions on the simulation results.</p></div></div><div className="example-foot"><MessageSquare size={14} />コメントは、いま読んでいる言語の TeX 原稿に。</div></div>
+      <button className="quiet" onClick={() => setShowUpdates(true)}><Settings size={14} />設定と更新</button><div className="welcome-bottom"><span>01 <strong>TeX をレンダリング</strong></span><span>02 <strong>右クリックで対訳を確認</strong></span><span>03 <strong>添削して Git へ</strong></span></div>
     </main> : <>
       <main className="workspace">
         <aside className="sidebar">
           <div className="sidebar-label">MANUSCRIPT <span>{paragraphs.length} blocks</span></div>
           <h2 className="project-title" title={project.title}>{project.title}</h2>
           <div className="project-file"><FileText size={13} /><span title={doc?.main}>{doc?.main}</span></div>
-          <div className="sidebar-controls"><div className="sidebar-view-controls"><div className="language-toggle">{(['ja', 'en'] as const).map(l => <button key={l} className={language === l ? 'active' : ''} disabled={!!busy} onClick={() => { ++sequence.current; setLanguage(l); setSelection(null); setFlips({}); setFlipReset(value => value + 1); }}>{l === 'ja' ? 'JA' : 'EN'}<span>{names[l]}</span></button>)}</div><div className="view-toggle"><button className={mode === 'pdf' ? 'active' : ''} onClick={() => setMode('pdf')} title="TeX PDF"><FileText size={14} />PDF</button><button className={mode === 'reader' ? 'active' : ''} onClick={() => setMode('reader')}><BookOpen size={14} />本文</button><button className={mode === 'tex' ? 'active' : ''} onClick={() => setMode('tex')} title="TeX ソース"><Code2 size={15} /></button></div></div><button className={`click-mode-toggle${clickToFlip ? ' active' : ''}`} aria-label="クリック反転" aria-pressed={clickToFlip} title="ON: クリックで反転。ドラッグ選択からは反転せずコメントできます。Shift も使用できます。" onClick={() => setClickToFlip(value => !value)}><Languages size={14} /><span>クリック反転</span><span className="toggle-track" aria-hidden="true"><span /></span><small>{clickToFlip ? 'ON' : 'OFF'}</small></button><small className="sidebar-hint">選択でコメント · Shiftでも反転 · Escで戻す</small><div className="sidebar-zoom"><span>表示倍率</span><button className="icon-button" title="縮小" onClick={() => setZoom(z => Math.max(.65, z - .1))}><ZoomOut size={14} /></button><span>{Math.round(zoom * 100)}%</span><button className="icon-button" title="拡大" onClick={() => setZoom(z => Math.min(1.8, z + .1))}><ZoomIn size={14} /></button></div></div>
+          <div className="sidebar-controls"><div className="sidebar-view-controls"><div className="language-toggle">{(['ja', 'en'] as const).map(l => <button key={l} className={language === l ? 'active' : ''} disabled={!!busy} onClick={() => { ++sequence.current; setLanguage(l); setSelection(null); setFlips({}); setFlipReset(value => value + 1); }}>{l === 'ja' ? 'JA' : 'EN'}<span>{names[l]}</span></button>)}</div><div className="view-toggle"><button className={mode === 'pdf' ? 'active' : ''} onClick={() => setMode('pdf')} title="TeX PDF"><FileText size={14} />PDF</button><button className={mode === 'reader' ? 'active' : ''} onClick={() => setMode('reader')}><BookOpen size={14} />本文</button><button className={mode === 'tex' ? 'active' : ''} onClick={() => setMode('tex')} title="TeX ソース"><Code2 size={15} /></button></div></div><div className="mouse-actions"><Languages size={14} /><span>{interaction.mouse === 'left-flip' ? '左：反転 · 右：選択' : interaction.mouse === 'shift-flip' ? 'クリック：選択 · Shift：反転' : '左：選択 · 右：反転'}</span></div><small className="sidebar-hint">{interaction.keyboard ? `${shortcutLabel(interaction.previous)}・${shortcutLabel(interaction.next)}で選択 · ${shortcutLabel(interaction.flip)}で反転 · Escで戻す` : 'Escで戻す'}</small><div className="sidebar-zoom"><span>表示倍率</span><button className="icon-button" title="縮小" onClick={() => setZoom(z => Math.max(.65, z - .1))}><ZoomOut size={14} /></button><span>{Math.round(zoom * 100)}%</span><button className="icon-button" title="拡大" onClick={() => setZoom(z => Math.min(1.8, z + .1))}><ZoomIn size={14} /></button></div></div>
           <label className="search"><Search size={14} /><input placeholder="本文を検索" value={filter} onChange={e => { setFilter(e.target.value); if (e.target.value) setMode('reader'); }} /></label>
           <div className="outline-heading">目次<span>{sections.length}</span></div>
           <nav className="outline">{sections.map(heading => <button key={heading.id} style={{ paddingLeft: `${Math.max(0, heading.level - (chaptered ? 0 : 1)) * 10}px` }} onClick={() => { setFilter(''); setMode('reader'); requestAnimationFrame(() => document.getElementById(heading.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })); }}><span className="section-number">{heading.number ?? ''}</span><span>{heading.title}</span><ChevronRight size={12} /></button>)}</nav>
@@ -333,13 +381,13 @@ export function App() {
         </aside>
 
         <section className="document-area">
-          <div className="document-scroll" onScroll={() => setCommentAction(null)}>
-            {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}<button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button></div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} clickToFlip={clickToFlip} commentOnClick={focusCommentOnSelect} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
+          <div className="document-scroll" ref={documentArea} tabIndex={0} role="region" aria-label="原稿の選択操作" onKeyDown={onDocumentKeyDown} onScroll={() => setCommentAction(null)}>
+            {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}<button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button></div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} mouseMode={interaction.mouse} keyboardCommand={pdfCommand?.data === pdf ? pdfCommand : undefined} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
               {mode === 'pdf' && <div className="build-banner"><FileText size={19} /><div><strong>まだ PDF がありません</strong><span>現在は本文プレビューです。TeX をビルドすると組版された PDF を表示します。</span></div><button className="button-outline" disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を作成しました'); })}>TeX をビルド</button></div>}
               <article className={`paper ${mode === 'tex' ? 'source-paper' : ''}`} style={{ '--reader-scale': zoom } as React.CSSProperties}
-                onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect}>
+                onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect} onContextMenu={event => { if (interaction.mouse !== 'shift-flip' && onReaderSelect(event, true)) { event.preventDefault(); event.stopPropagation(); } }}>
                 <div className="paper-eyebrow">{language === 'ja' ? '日本語原稿' : 'ENGLISH MANUSCRIPT'}<span>{mode === 'tex' ? 'TEX SOURCE' : 'READING VIEW'}</span></div><h1>{project.title}</h1><div className="paper-rule" />
-                <ReaderBody paragraphs={paragraphs} headings={sections} comments={project.comments} filter={renderedFilter} language={language} code={mode === "tex"} selectedId={selection?.source.id} flips={flips} onComment={beginComment} />
+                <ReaderBody paragraphs={paragraphs} headings={sections} comments={project.comments} filter={renderedFilter} language={language} code={mode === "tex"} selectedId={selection?.source.id} selectedIndices={selection?.selectedIndices} flips={flips} onComment={beginComment} />
                 <div className="paper-end">{language === 'ja' ? '原稿の終わり' : 'END OF MANUSCRIPT'}</div>
               </article>
             </>}
@@ -355,13 +403,13 @@ export function App() {
               <details className="alignment-details"><summary>対応を確認・変更<ChevronDown size={13} /></summary><p>推定は同じファイル名・段落順によるものです。内容を確かめ、正しい対応を保存してください。</p><label>対応する段落<select aria-label="対応する段落" value={selection.target?.id ?? ''} onChange={e => changeCounterpart(e.target.value)}><option value="">選択してください</option>{selection.candidates.map(p => <option key={p.id} value={p.id}>{p.key} · {p.ordinal + 1} · {p.text.slice(0, 60)}</option>)}</select></label><button className="button-outline full" disabled={!selection.target || !!busy} onClick={() => void perform('対応を保存', () => api!.align(selection.source.id, selection.target!.id), p => { setProject(p); setSelection({ ...selection, match: 'confirmed' }); setNotice('日英の対応を保存しました'); })}><Check size={13} />この対応を保存</button></details>
               <div className="review-note"><Check size={13} /><span>対訳を見ていても、コメントの保存先は<br /><strong>{names[selection.source.language]}の原稿</strong>です。</span></div>
               </div><CommentComposer key={`${project.root}:${draftKey}`} initialValue={drafts.current[draftKey] ?? ""} draftKey={draftKey} language={selection.source.language} busy={!!busy} inputRef={selectionInput} onDraft={recordDraft} onSave={saveComment} />
-            </div> : <div className="review-empty"><div className="empty-symbol"><Languages size={30} /><span>↔</span></div><h3>選んで、コメントする。</h3><p>ドラッグで文章を選択して、<br />「コメント」で添削できます。<br />本文の反転は不要です。</p><div className="shortcut-example"><span>JA</span><span>日本語を選ぶ</span><ChevronRight size={13} /><span>EN</span></div><div className="shortcut-example"><span>EN</span><span>英語を選ぶ</span><ChevronRight size={13} /><span>JA</span></div><small>対訳はクリック反転、または Shift＋クリック。</small></div> : <div className="comments-content"><div className="comment-filters">{(['all', 'ja', 'en'] as const).map(l => <button key={l} className={commentFilter === l ? 'active' : ''} onClick={() => setCommentFilter(l)}>{l === 'all' ? 'すべて' : names[l]}</button>)}</div>{!comments.length && <div className="no-comments"><MessageSquare size={26} /><p>まだコメントはありません。</p></div>}{comments.map(c => <div className="comment-card" key={c.id}><div><span className="language-badge">{c.language.toUpperCase()}</span><span className="comment-filename" title={c.file}>{c.file.split('/').at(-1)}:{c.line}</span>{c.managed && <button className="icon-button" title="このコメントを削除" aria-label="このコメントを削除" disabled={!!busy} onClick={() => void perform('コメントを削除', () => api!.removeComment(c.id), setProject)}><Trash2 size={13} /></button>}</div>{c.quote && <blockquote>{c.quote}</blockquote>}<p>{c.body}</p><span className="saved-label"><Check size={11} />TeX に保存済み</span></div>)}</div>}
+            </div> : <div className="review-empty"><div className="empty-symbol"><Languages size={30} /><span>↔</span></div><h3>選んで、コメントする。</h3><p>ドラッグで文章を選択して、<br />「コメント」で添削できます。<br />本文の反転は不要です。</p><div className="shortcut-example"><span>JA</span><span>日本語を選ぶ</span><ChevronRight size={13} /><span>EN</span></div><div className="shortcut-example"><span>EN</span><span>英語を選ぶ</span><ChevronRight size={13} /><span>JA</span></div><small>左クリックで選択、右クリックで対訳。</small></div> : <div className="comments-content"><div className="comment-filters">{(['all', 'ja', 'en'] as const).map(l => <button key={l} className={commentFilter === l ? 'active' : ''} onClick={() => setCommentFilter(l)}>{l === 'all' ? 'すべて' : names[l]}</button>)}</div>{!comments.length && <div className="no-comments"><MessageSquare size={26} /><p>まだコメントはありません。</p></div>}{comments.map(c => <div className="comment-card" key={c.id}><div><span className="language-badge">{c.language.toUpperCase()}</span><span className="comment-filename" title={c.file}>{c.file.split('/').at(-1)}:{c.line}</span>{c.managed && <button className="icon-button" title="このコメントを削除" aria-label="このコメントを削除" disabled={!!busy} onClick={() => void perform('コメントを削除', () => api!.removeComment(c.id), setProject)}><Trash2 size={13} /></button>}</div>{c.quote && <blockquote>{c.quote}</blockquote>}<p>{c.body}</p><span className="saved-label"><Check size={11} />TeX に保存済み</span></div>)}</div>}
           <div className="review-panel-footer"><span className="path-dot" />原稿はローカルに保存されます</div>
         </aside>
       </main>
     </>}
 
-    {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} />}
+    {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} interaction={interaction} onInteractionChange={setInteraction} />}
     {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setModal(null); }}><section className={`modal ${modal === 'git' ? 'git-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'clone' ? 'GitHub からクローン' : modal === 'git' ? 'Commit & Push' : '実行ログ'}><div className="modal-heading"><h2>{modal === 'clone' ? <><Github size={20} />GitHub からクローン</> : modal === 'git' ? <><GitCommitHorizontal size={21} />Commit & Push</> : '実行ログ'}</h2><button className="icon-button" aria-label="閉じる" disabled={!!busy} onClick={() => setModal(null)}><X size={18} /></button></div>
       {modal === 'clone' ? <><p>paperops で執筆したリポジトリを開きます。<br />保存先のフォルダーは次の画面で選択します。</p><label>リポジトリ URL<input autoFocus placeholder="https://github.com/owner/paper-name" value={cloneURL} onChange={e => setCloneURL(e.target.value)} /></label><p className="small muted">認証には、PC に設定済みの Git / SSH 認証を使います。</p><button className="button-dark full" disabled={!cloneURL.trim() || !!busy} onClick={() => void perform('クローン中', () => api!.clone(cloneURL.trim()), p => { if (p) { rememberView(); displayProject(p); } })}><ArrowDown size={15} />クローンして開く</button></> : modal === 'log' ? <pre className="log-output">{log || 'まだ実行ログはありません。'}</pre> : project && <><div className="git-summary"><GitBranch size={14} />{project.git.branch}<span>↑{project.git.ahead} 未 Push · ↓{project.git.behind}</span></div><p className="small muted">コミットするファイルを選択してください。添削のある原稿と、保存した対応情報が初期選択されます。</p><div className="file-list">{project.git.files.length ? project.git.files.map(f => <label key={f.path}><input type="checkbox" checked={pickedFiles.includes(f.path)} onChange={e => { setPickedFiles(current => e.target.checked ? [...current, f.path] : current.filter(p => p !== f.path)); setDiff(''); }} /><code>{f.status}</code><span>{f.path}</span></label>) : <div className="clean-tree"><Check size={16} />変更はすべてコミット済みです。</div>}</div><button className="quiet" disabled={!pickedFiles.length || !!busy} onClick={() => void perform('差分を取得', () => api!.diff(pickedFiles), setDiff)}><Code2 size={14} />選択ファイルの差分を見る</button>{diff && <pre className="diff-output">{diff}</pre>}<label>コミットメッセージ<input value={message} onChange={e => setMessage(e.target.value)} /></label><div className="git-buttons"><button className="button-outline" disabled={!pickedFiles.length || !message.trim() || !!busy} onClick={() => void perform('コミット中', () => api!.commit(message, pickedFiles), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setPickedFiles([]); setDiff(''); setNotice('コミットしました'); })}><GitCommitHorizontal size={15} />Commit</button><button className="button-dark" disabled={!project.git.remote || !!busy} onClick={() => void perform('Push 中', () => api!.push(), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('Push が完了しました'); })}><ArrowUp size={15} />Push{project.git.ahead > 0 && ` (${project.git.ahead})`}</button></div><div className="remote-label">{project.git.remote || 'リモートが未設定です。Git で origin を設定してください。'}</div></>}
     </section></div>}

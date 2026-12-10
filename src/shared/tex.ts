@@ -86,7 +86,27 @@ export function expandTexMacros(raw: string, macros: Record<string, TexMacro> = 
   return raw;
 }
 
-export type TexToken = { kind: 'text' | 'math' | 'sup' | 'sub'; value: string; display?: boolean } | { kind: 'graphic'; value: string; options: string };
+export type TexToken = { kind: 'text' | 'math' | 'sup' | 'sub'; value: string; display?: boolean; tags?: string[] } | { kind: 'graphic'; value: string; options: string };
+export const equationKey = (environment: string, body: string) => `${environment}:${body.replace(/\s+/g, '')}`;
+export function equationRows(environment: string, body: string) {
+  if (!/^(?:align|gather|eqnarray|flalign)/.test(environment)) return [body];
+  const rows: string[] = []; let start = 0, braces = 0, nested = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === '\\') {
+      const command = /^\\(begin|end)\s*/.exec(body.slice(i));
+      if (command) { const group = groupAt(body, i + command[0].length); if (group) { nested += command[1] === 'begin' ? 1 : -1; i = group.end - 1; continue; } }
+      if (!braces && !nested && body[i + 1] === '\\') { rows.push(body.slice(start, i)); i++; const spacing = groupAt(body, i + 1, '[', ']'); if (spacing) i = spacing.end - 1; start = i + 1; }
+      else i++;
+    } else if (body[i] === '{') braces++;
+    else if (body[i] === '}') braces = Math.max(0, braces - 1);
+  }
+  if (body.slice(start).trim()) rows.push(body.slice(start)); return rows;
+}
+export function resolveTexReferences(raw: string, references: Record<string, string> = {}) {
+  return raw.replace(/\\(eqref|ref)\*?\s*\{([^}]+)\}/g, (_, name, label) => {
+    const number = Object.hasOwn(references, label) ? references[label] : '??'; return name === 'eqref' ? `(${number})` : number;
+  });
+}
 const symbols: Record<string, string> = {
   textmu: 'µ', micro: 'µ', textdegree: '°', textcelsius: '°C', texttimes: '×', AA: 'Å',
   textendash: '–', textemdash: '—', textasciitilde: '~', textasciicircum: '^', textbackslash: '\\',
@@ -106,7 +126,11 @@ export function texTokens(input: string, context?: TexContext): TexToken[] {
   const tokens: TexToken[] = [];
   let carry = '';
   const flush = () => { if (carry) { tokens.push({ kind: 'text', value: carry.replace(/\s+/g, ' ') }); carry = ''; } };
-  const math = (value: string, display = false) => { flush(); tokens.push({ kind: 'math', value: value.replace(/\\(?:label|nonumber)\s*(?:\{[^}]*\})?/g, ''), display }); };
+  const math = (value: string, display = false, tags?: string[]) => {
+    const explicit = /\\tag(\*)?\s*/.exec(value), tag = explicit && groupAt(value, explicit.index + explicit[0].length);
+    if (!tags && display && tag) tags = [explicit![1] ? tag.value : `(${tag.value})`];
+    flush(); tokens.push({ kind: 'math', value: resolveTexReferences(value.replace(/\\(?:label|nonumber|notag)\s*(?:\{[^}]*\})?/g, '').replace(/\\tag\*?\s*\{([^{}]|\{[^{}]*\})*\}/g, ''), context?.references), display, ...(tags?.some(Boolean) ? { tags } : {}) });
+  };
   function closing(delimiter: string, start: number) {
     for (let at = start; (at = raw.indexOf(delimiter, at)) >= 0; at += delimiter.length) {
       let slashes = 0; for (let i = at - 1; i >= 0 && raw[i] === '\\'; i--) slashes++;
@@ -131,7 +155,16 @@ export function texTokens(input: string, context?: TexContext): TexToken[] {
         const endToken = `\\end{${argument.value}}`, end = raw.indexOf(endToken, argument.end);
         if (end >= 0) {
           const env = mathEnvironments[argument.value], body = raw.slice(argument.end, end);
-          math(env ? `\\begin{${env}}${body}\\end{${env}}` : body, argument.value !== 'math'); i = end + endToken.length; continue;
+          const rows = equationRows(argument.value, body);
+          const numbers = context?.equations?.[equationKey(argument.value, body)];
+          const tags = rows.map((row, index) => {
+            const tag = /\\tag(\*)?\s*/.exec(row), explicit = tag && groupAt(row, tag.index + tag[0].length);
+            if (!explicit && (argument.value.endsWith('*') || /\\(?:nonumber|notag)\b/.test(row))) return '';
+            const label = /\\label\s*\{([^}]+)\}/.exec(row)?.[1];
+            const number = explicit?.value ?? (label && context?.references?.[label]) ?? numbers?.[index];
+            return number ? tag?.[1] ? number : `(${number})` : '';
+          });
+          math(env ? `\\begin{${env}}${body}\\end{${env}}` : body, argument.value !== 'math', tags); i = end + endToken.length; continue;
         }
       }
       if (name === 'includegraphics') {
@@ -144,13 +177,14 @@ export function texTokens(input: string, context?: TexContext): TexToken[] {
       if (['label', 'bibliography', 'bibliographystyle', 'vspace', 'hspace', 'color', 'setlength'].includes(name) && argument) { i = argument.end; continue; }
       if (['begin', 'end'].includes(name) && argument) { const options = groupAt(raw, argument.end, '[', ']'); i = options?.end ?? argument.end; continue; }
       if (name === 'caption' || name === 'captionof') {
+        if (name === 'captionof' && argument) at = argument.end;
         const options = groupAt(raw, at, '[', ']'); if (options) at = options.end;
         const caption = groupAt(raw, at); if (caption) { flush(); tokens.push(...texTokens(caption.value, context)); i = caption.end; continue; }
       }
       if (name === 'textcolor' || name === 'colorbox') { if (argument) { i = argument.end; continue; } }
       if (/^(?:cite\w*|(?:eq)?ref)$/.test(name)) {
         const option = groupAt(raw, at, '[', ']'); if (option) at = option.end;
-        const ref = groupAt(raw, at); if (ref) { carry += ` [${ref.value}] `; i = ref.end; continue; }
+        const ref = groupAt(raw, at); if (ref) { carry += name.startsWith('cite') ? ` [${ref.value}] ` : resolveTexReferences(`\\${name}{${ref.value}}`, context?.references); i = ref.end; continue; }
       }
       if (['textbf', 'textit', 'emph', 'textrm', 'textnormal', 'text', 'mbox', 'footnote', 'url'].includes(name) && argument) { flush(); tokens.push(...texTokens(argument.value, context)); i = argument.end; continue; }
       if (Object.hasOwn(symbols, name)) { carry += symbols[name]; i = at; if (raw.slice(i, i + 2) === '{}') i += 2; continue; }

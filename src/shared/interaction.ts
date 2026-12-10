@@ -1,0 +1,35 @@
+export interface InteractionSettings {
+  mouse: 'right-flip' | 'left-flip' | 'shift-flip';
+  keyboard: boolean;
+  previous: string;
+  next: string;
+  flip: string;
+  focus: string;
+}
+export const defaultInteraction: InteractionSettings = { mouse: 'right-flip', keyboard: true, previous: 'ArrowUp', next: 'ArrowDown', flip: 'Tab', focus: 'Ctrl+Shift+KeyF' };
+export function readInteraction(raw: string | null): InteractionSettings {
+  try {
+    const value = JSON.parse(raw ?? '{}');
+    const result = { ...defaultInteraction };
+    if (['right-flip', 'left-flip', 'shift-flip'].includes(value.mouse)) result.mouse = value.mouse;
+    if (typeof value.keyboard === 'boolean') result.keyboard = value.keyboard;
+    for (const key of ['previous', 'next', 'flip', 'focus'] as const) if (typeof value[key] === 'string' && validShortcut(value[key], key === 'focus')) result[key] = value[key];
+    if (new Set([result.previous, result.next, result.flip, result.focus]).size !== 4) return defaultInteraction;
+    return result;
+  } catch { return defaultInteraction; }
+}
+export function shortcut(event: Pick<KeyboardEvent, 'code' | 'key' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'>) {
+  const code = event.code || event.key;
+  if (/^(?:Control|Alt|Shift|Meta)(?:Left|Right)?$/.test(code)) return '';
+  return [event.ctrlKey && 'Ctrl', event.altKey && 'Alt', event.shiftKey && 'Shift', event.metaKey && 'Meta', code].filter(Boolean).join('+');
+}
+export function validShortcut(value: string, focus = false) {
+  return /^(?:(?:Ctrl|Alt|Shift|Meta)\+)*(?:Key[A-Z]|Digit\d|Arrow(?:Up|Down|Left|Right)|Tab|Enter|Space|F(?:[1-9]|1[0-2])|Home|End|PageUp|PageDown)$/.test(value)
+    && (!focus || /(?:Ctrl|Alt|Meta)\+/.test(value)) && !['Ctrl+KeyO', 'Meta+KeyO', 'Alt+F4'].includes(value)
+    && !(focus && /(?:Ctrl|Meta)\+.*Enter$/.test(value));
+}
+export function shortcutLabel(value: string) { return value.replace(/Key|Digit/g, '').replace('ArrowUp', '↑').replace('ArrowDown', '↓').replace('ArrowLeft', '←').replace('ArrowRight', '→').replace(/\+/g, '＋'); }
+export function mouseFlips(mode: InteractionSettings['mouse'], right: boolean, shift: boolean) { return shift || (mode === 'right-flip' && right) || (mode === 'left-flip' && !right); }
+export function selectionContainsPoint(selection: Selection | null, x: number, y: number) {
+  return !!selection?.rangeCount && !selection.isCollapsed && [...selection.getRangeAt(0).getClientRects()].some(rect => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
+}
