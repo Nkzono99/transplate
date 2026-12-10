@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { run } from './process';
 import { parse } from 'smol-toml';
 import type { Alignment, CommentRequest, FigureRequest, FigureAsset, Language, Project, PullResult, SelectionRequest, SelectionResult } from '../src/shared/types';
-import { hash, inside, matchSelection, portable, readManuscript } from './manuscript';
+import { commentBlocks, hash, inside, isReviewLine, matchSelection, portable, readManuscript } from './manuscript';
 import * as repository from './git';
 import { resolveSelection } from '../src/shared/review-selection';
 import { loadTexContext } from './tex-context';
@@ -18,6 +18,11 @@ import { changedSentenceKeys } from '../src/shared/reading-progress';
 
 const exists = async (file: string) => stat(file).then(() => true, () => false);
 function languageCheck(language: string): asserts language is Language { if (language !== 'ja' && language !== 'en') throw new Error('言語が不正です。'); }
+
+function splitSource(content: string) {
+  const bom = content.startsWith('\uFEFF') ? '\uFEFF' : '';
+  return { bom, parts: content.slice(bom.length).split(/(\r\n|\n|\r)/) };
+}
 
 export class ProjectService {
   root = '';
@@ -210,14 +215,14 @@ export class ProjectService {
     if (!paragraph || paragraph.hash !== request.expectedHash) throw new Error('選択後に原稿が更新されました。選択し直してください。');
     const absolute = await inside(this.root, paragraph.file);
     const content = await readFile(absolute, 'utf8');
-    const newline = content.includes('\r\n') ? '\r\n' : '\n';
-    const lines = content.split(/\r\n|\n|\r/);
-    const id = randomUUID();
-    const quote = Buffer.from(String(request.quote).slice(0, 8000), 'utf8').toString('base64url');
-    const selectedText = String(request.quote).replace(/\s+/g, ' ').slice(0, 8000);
-    const inserted = [`% transplate:comment ${id} ${quote}`, `%> [selection] ${selectedText}`, ...request.body.trim().replace(/\r\n?/g, '\n').split('\n').map(l => `%> ${l}`)];
-    lines.splice(paragraph.line - 1, 0, ...inserted);
-    await this.atomicWrite(paragraph.file, lines.join(newline), hash(content));
+    const { bom, parts } = splitSource(content);
+    const position = (paragraph.line - 1) * 2;
+    const newline = parts[position + 1] ?? parts[position - 1] ?? '\n';
+    const selectedText = String(request.quote).replace(/\s+/g, ' ').trim().slice(0, 8000);
+    const inserted = [`%> [selection] ${selectedText}`, ...request.body.trim().replace(/\r\n?/g, '\n').split('\n').map(l => `%> ${l}`)];
+    if (isReviewLine(parts[position - 2])) inserted.unshift('%');
+    parts.splice(position, 0, ...inserted.flatMap(line => [line, newline]));
+    await this.atomicWrite(paragraph.file, bom + parts.join(''), hash(content));
     return this.refresh();
   }
 
@@ -226,14 +231,15 @@ export class ProjectService {
     const comment = project.comments.find(c => c.id === id && c.managed);
     if (!comment) throw new Error('このコメントはアプリから削除できません。');
     const content = await readFile(await inside(this.root, comment.file), 'utf8');
-    const newline = content.includes('\r\n') ? '\r\n' : '\n';
-    const lines = content.split(/\r\n|\n|\r/);
-    const start = lines.findIndex(l => l.startsWith(`% transplate:comment ${id} `) || l.startsWith(`% transpalate:comment ${id} `));
-    if (start < 0) throw new Error('コメントが更新されました。再読込してください。');
-    let end = start + 1;
-    while (end < lines.length && /^%>/.test(lines[end])) end++;
-    lines.splice(start, end - start);
-    await this.atomicWrite(comment.file, lines.join(newline), hash(content));
+    const { bom, parts } = splitSource(content);
+    const lines = parts.filter((_, index) => index % 2 === 0);
+    const block = commentBlocks(lines, comment.file, comment.language).find(entry => entry.comment.managed && entry.comment.id === id);
+    if (!block) throw new Error('コメントが更新されました。再読込してください。');
+    let { start, end } = block;
+    if (lines[start - 1] === '%' && isReviewLine(lines[start - 2])) start--;
+    else if (lines[end] === '%' && /^\s*%> \[selection\](?: |$)/.test(lines[end + 1] ?? '')) end++;
+    parts.splice(start * 2, (end - start) * 2);
+    await this.atomicWrite(comment.file, bom + parts.join(''), hash(content));
     return this.refresh();
   }
 

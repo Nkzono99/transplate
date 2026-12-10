@@ -243,6 +243,7 @@ async function checkReadingMode(source, cloned, sourceGit) {
   const settings = window.getByRole('dialog', { name: '設定と更新' });
   const toggle = settings.getByRole('switch', { name: '読了モード（実験的）' });
   assert.equal(await toggle.isChecked(), false);
+  await settings.getByLabel('原稿で選択・反転・フラグのキーを使う', { exact: true }).check();
   await toggle.check();
   await settings.getByRole('button', { name: '設定を閉じる' }).click();
   const reader = window.getByRole('region', { name: '原稿の選択操作' });
@@ -251,6 +252,7 @@ async function checkReadingMode(source, cloned, sourceGit) {
   const paragraph = window.locator('[data-paragraph]').first();
   const sentence = index => paragraph.locator(`[data-sentence="${index}"]`);
   const unread = () => paragraph.locator('.sentence-unread').evaluateAll(nodes => nodes.map(node => Number(node.dataset.sentence)));
+  const pulled = () => paragraph.locator('.sentence-pulled').evaluateAll(nodes => nodes.map(node => Number(node.dataset.sentence)));
   async function markCurrent(index) {
     await reader.press('Space');
     await paragraph.locator(`[data-sentence="${index}"].sentence-unread`).waitFor({ state: 'detached' });
@@ -295,12 +297,32 @@ async function checkReadingMode(source, cloned, sourceGit) {
   const before = await readFile(file, 'utf8');
   await writeFile(file, before.replace('本研究では、', '比較対象を先に定義する。\n本研究では、')
     .replace('計算領域を広げる方法と、', '計算領域を段階的に広げる方法と、'));
-  sourceGit(['add', 'manuscript/sections/abstract.tex']);
+  const englishFile = path.join(source, 'manuscript/en/sections/abstract.tex');
+  const englishBefore = await readFile(englishFile, 'utf8');
+  await writeFile(englishFile, englishBefore.replace('compare enlarging', 'compare gradually enlarging'));
+  sourceGit(['add', 'manuscript/sections/abstract.tex', 'manuscript/en/sections/abstract.tex']);
   sourceGit(['-c', 'user.name=Clone test', '-c', 'user.email=clone@example.invalid', 'commit', '-m', 'Revise one sentence and insert another']);
   await window.getByRole('button', { name: 'Pull', exact: true }).click();
   await paragraph.getByText('比較対象を先に定義する。', { exact: true }).waitFor();
   assert.deepEqual(await unread(), [0, 2]);
   await gauge.locator('progress[value="2"][max="4"]').waitFor({ state: 'attached' });
+  assert.deepEqual(await pulled(), [0, 2]);
+  await mark(0);
+  assert.deepEqual(await pulled(), [2]);
+  await sentence(2).click();
+  await Promise.all([
+    gauge.and(window.locator('[data-celebrating="true"]')).waitFor(),
+    reader.press('f'),
+  ]);
+  await sentence(2).and(window.locator('.sentence-unread')).waitFor({ state: 'detached' });
+  assert.deepEqual(await pulled(), []);
+  assert.match(await sentence(2).getAttribute('class'), /sentence-flagged/);
+  assert.equal(await gauge.locator('[data-kind="read"]').evaluate(node => node.style.flexGrow), '3');
+  assert.equal(await gauge.locator('[data-kind="flagged"]').evaluate(node => node.style.flexGrow), '1');
+  await english.click();
+  assert.deepEqual(await pulled(), [1]);
+  await japanese.click();
+  assert.deepEqual(await pulled(), []);
   const outsideSection = window.locator('[data-paragraph]').nth(1).locator('[data-sentence="0"]');
   await outsideSection.click();
   await reader.press('Space');
@@ -311,9 +333,29 @@ async function checkReadingMode(source, cloned, sourceGit) {
   await window.getByRole('menu', { name: '章・節の読了操作' }).getByRole('menuitem', { name: 'この章・節を未読に戻す' }).click();
   await gauge.locator('progress[value="0"][max="4"]').waitFor({ state: 'attached' });
   assert.deepEqual(await unread(), [0, 1, 2, 3]);
+  assert.deepEqual(await pulled(), [0, 2]);
   assert.ok(!(await outsideSection.getAttribute('class')).includes('sentence-unread'));
+  await sentence(2).click();
+  await reader.press('f');
+  await sentence(2).and(window.locator('.sentence-flagged')).waitFor({ state: 'detached' });
+  assert.deepEqual(await unread(), [0, 1, 2, 3]);
+  assert.deepEqual(await pulled(), [0, 2]);
   await english.click();
   assert.deepEqual(await unread(), [1, 2]);
+  await sentence(1).click();
+  const comment = window.getByLabel('添削コメント', { exact: true });
+  await comment.fill('Review the revised comparison.');
+  await comment.press('Control+Enter');
+  await sentence(1).and(window.locator('.sentence-commented')).waitFor();
+  const englishGauge = window.locator('.outline button').filter({ hasText: 'Abstract' }).locator('.reading-gauge');
+  await englishGauge.locator('[data-kind="commented"]').waitFor();
+  assert.deepEqual(await unread(), [2]);
+  assert.deepEqual(await pulled(), []);
+  await reader.press('f');
+  await englishGauge.locator('[data-kind="both"]').waitFor();
+  assert.equal(await englishGauge.locator('progress').evaluate(node => node.value), 2);
+  await japanese.click();
+  assert.deepEqual(await pulled(), [0, 2]);
 }
 
 async function checkFloatingComment(sentence, reader) {

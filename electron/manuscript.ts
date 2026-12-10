@@ -21,28 +21,48 @@ export async function inside(root: string, relative: string): Promise<string> {
   return resolved;
 }
 
-export function parseComments(content: string, file: string, language: Language): ReviewComment[] {
-  const lines = content.replace(/\r\n/g, '\n').split('\n');
-  const comments: ReviewComment[] = [];
-  let metadata: { id: string; quote: string } | undefined;
+const standaloneReview = /^\s*%>/;
+const legacyReview = /^\s*% (?:transplate|transpalate):comment (\S+) (\S*)\s*$/;
+const selectionHeader = /^\[selection\](?: (.*))?$/;
+
+export function isReviewLine(line = '') {
+  return line.slice(stripComment(line).length).startsWith('%>');
+}
+
+export function commentBlocks(lines: string[], file: string, language: Language) {
+  const blocks: { comment: ReviewComment; start: number; end: number }[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const meta = /^\s*% (?:transplate|transpalate):comment (\S+) (\S*)\s*$/.exec(lines[i]);
-    if (meta) {
-      metadata = { id: meta[1], quote: Buffer.from(meta[2], 'base64url').toString('utf8') };
-      continue;
+    const legacy = legacyReview.exec(lines[i]);
+    const first = legacy ? i + 1 : i;
+    const line = lines[first];
+    if (line === undefined || (legacy && !standaloneReview.test(line))) continue;
+    const suffix = line.slice(stripComment(line).length);
+    if (!suffix.startsWith('%>')) continue;
+
+    const standalone = standaloneReview.test(line);
+    const header = standalone ? selectionHeader.exec(suffix.slice(2).trimStart()) : null;
+    const body = [suffix.slice(2).trimStart()];
+    let end = first + 1;
+    while (end < lines.length && standaloneReview.test(lines[end])) {
+      body.push(lines[end++].replace(/^\s*%>\s?/, ''));
     }
-    const prefix = stripComment(lines[i]);
-    const suffix = lines[i].slice(prefix.length);
-    if (suffix.startsWith('%>')) {
-      const first = i;
-      const body = [suffix.slice(2).trimStart()];
-      while (i + 1 < lines.length && /^\s*%>/.test(lines[i + 1])) body.push(lines[++i].replace(/^\s*%>\s?/, ''));
-      if (metadata && body[0].startsWith('[selection] ')) body.shift();
-      comments.push({ id: metadata?.id ?? `${file}:${first + 1}`, file, language, line: first + 1, body: body.join('\n'), quote: metadata?.quote ?? '', managed: !!metadata });
-      metadata = undefined;
-    } else metadata = undefined;
+    if (header) body.shift();
+    const plainId = header && !legacy ? `review:${hash(JSON.stringify([language, file, first, lines.slice(first, end)]))}` : undefined;
+    const quote = legacy ? Buffer.from(legacy[2], 'base64url').toString('utf8') : header?.[1] ?? '';
+    blocks.push({
+      start: i, end,
+      comment: {
+        id: legacy?.[1] ?? plainId ?? `${file}:${first + 1}`,
+        file, language, line: first + 1, body: body.join('\n'), quote, managed: !!(legacy || header),
+      },
+    });
+    i = end - 1;
   }
-  return comments;
+  return blocks;
+}
+
+export function parseComments(content: string, file: string, language: Language): ReviewComment[] {
+  return commentBlocks(content.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/), file, language).map(block => block.comment);
 }
 
 export async function readManuscript(root: string, main: string, language: Language) {
@@ -67,7 +87,7 @@ export async function readManuscript(root: string, main: string, language: Langu
     if (isMain) numbering = new HeadingNumbering(content);
     files.set(file, content);
     comments.push(...parseComments(content, file, language));
-    const lines = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
+    const lines = content.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
     let inDocument = !isMain;
     let pending: { text: string; line: number }[] = [];
     let ordinal = 0;

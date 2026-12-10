@@ -208,11 +208,16 @@
 .reading-context-menu button[aria-disabled="true"] { opacity: .5; cursor: default; }
 .reading-gauge { position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; color: var(--theme-accent-text); }
 .outline .reading-gauge { margin: 4px 0 0; }
-.reading-gauge progress { display: block; appearance: none; width: 100%; height: 3px; border: 0; border-radius: 4px; background: var(--theme-border); overflow: hidden; }
-.reading-gauge progress::-webkit-progress-bar { background: var(--theme-border); border-radius: 4px; }
-.reading-gauge progress::-webkit-progress-value { background: var(--theme-accent); border-radius: 4px; transition: width 160ms ease-out; }
+.reading-gauge-track { position: relative; flex: 1; height: 4px; overflow: hidden; border-radius: 4px; background: var(--theme-border); }
+.reading-gauge progress { position: absolute; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.reading-gauge-fill { display: flex; height: 100%; border-radius: inherit; overflow: hidden; transition: width 160ms ease-out; }
+.reading-gauge-fill > span { flex-basis: 0; }
+.reading-gauge-fill > [data-kind="read"] { background: var(--theme-accent); }
+.reading-gauge-fill > [data-kind="flagged"] { background: var(--theme-error); }
+.reading-gauge-fill > [data-kind="commented"] { background: var(--theme-purple); }
+.reading-gauge-fill > [data-kind="both"] { background: linear-gradient(var(--theme-error) 50%, var(--theme-purple) 50%); }
 .outline .reading-gauge svg { color: var(--theme-accent-text); flex: none; }
-.reading-gauge[data-celebrating="true"]::after {
+.reading-gauge[data-celebrating="true"] .reading-gauge-track::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -225,8 +230,8 @@
   to { transform: translateX(100%); opacity: .25; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .reading-gauge[data-celebrating="true"]::after { animation: none; opacity: 0; }
-  .reading-gauge progress::-webkit-progress-value { transition: none; }
+  .reading-gauge[data-celebrating="true"] .reading-gauge-track::after { animation: none; opacity: 0; }
+  .reading-gauge-fill { transition: none; }
 }
 .paper, .font-preview:lang(ja) { --prose-default: "Yu Mincho", "Noto Serif JP", Georgia, serif; }
 .translation-card, .pdf-flip-text, .font-preview:lang(en) { --prose-default: Georgia, "Yu Mincho", serif; }

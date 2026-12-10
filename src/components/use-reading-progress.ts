@@ -18,7 +18,10 @@ function restoreLedger(): Ledger {
   return ledger;
 }
 
-export function useReadingProgress(project: Project | null, language: Language, enabled: boolean, onError: (error: string) => void) {
+export function useReadingProgress(
+  project: Project | null, language: Language, enabled: boolean, onError: (error: string) => void,
+  flags: ReadonlySet<string>, comments?: ReadonlyMap<string, string>,
+) {
   const [ledger, setLedger] = useState(restoreLedger);
   const current = useRef(ledger);
   const [celebration, setCelebration] = useState<{ root: string; language: Language; headings: Set<string>; all: boolean }>();
@@ -27,10 +30,12 @@ export function useReadingProgress(project: Project | null, language: Language, 
   const trackJa = (enabled && language === 'ja') || marks.ja.size > 0;
   const trackEn = (enabled && language === 'en') || marks.en.size > 0;
   const ja = project?.documents.ja, en = project?.documents.en;
+  const doc = project?.documents[language];
   const jaIndex = useMemo(() => ja && trackJa ? indexReading(ja) : undefined, [ja, trackJa]);
   const enIndex = useMemo(() => en && trackEn ? indexReading(en) : undefined, [en, trackEn]);
   const index = language === 'ja' ? jaIndex : enIndex;
-  const summary = useMemo(() => enabled && index ? summarizeReading(index, marks[language]) : undefined, [enabled, index, marks, language]);
+  const readKeys = marks[language];
+  const summary = useMemo(() => enabled && index ? summarizeReading(index, readKeys, flags, comments) : undefined, [enabled, index, readKeys, flags, comments]);
 
   function update(root: string, value: ReadMarks) {
     const next = new Map(current.current);
@@ -68,8 +73,8 @@ export function useReadingProgress(project: Project | null, language: Language, 
   }, [celebration]);
 
   function selectedKeys(selection: SelectionResult | null) {
-    if (!root || !index || !summary || selection?.source.language !== language) return;
-    const paragraph = index.byParagraph.get(selection.source.id);
+    if (!root || !doc || selection?.source.language !== language) return;
+    const paragraph = (index ?? indexReading(doc)).byParagraph.get(selection.source.id);
     if (!paragraph || paragraph.hash !== selection.source.hash) return;
     const keys = (selection.selectedIndices ?? selection.sentences.flatMap(match => match.sourceIndices)).flatMap(i => paragraph.keys[i] ?? []);
     if (keys.length) return { root, paragraph, paragraphId: selection.source.id, keys };
@@ -77,7 +82,7 @@ export function useReadingProgress(project: Project | null, language: Language, 
 
   function markRead(selection: SelectionResult | null) {
     const selected = selectedKeys(selection);
-    if (!selected || !summary) return;
+    if (!selected) return;
     const { root, paragraph, paragraphId, keys } = selected;
     const latest = current.current.get(root) ?? emptyReadMarks;
     const next = new Set(latest[language]);
@@ -85,6 +90,7 @@ export function useReadingProgress(project: Project | null, language: Language, 
     if (!added.size) return { completedParagraph: undefined };
     for (const key of added) next.add(key);
     update(root, { ...latest, [language]: next });
+    if (!summary) return { completedParagraph: undefined };
     const headings = new Set(paragraph.headings.filter(id => {
       const count = summary.sections.get(id);
       return count && count.read < count.total && count.read + added.size === count.total;
@@ -120,5 +126,5 @@ export function useReadingProgress(project: Project | null, language: Language, 
     return changed;
   }
 
-  return { summary, markRead, markUnread, resetSection, celebration: enabled && celebration?.root === root && celebration?.language === language ? celebration : undefined };
+  return { summary, readKeys, markRead, markUnread, resetSection, celebration: enabled && celebration?.root === root && celebration?.language === language ? celebration : undefined };
 }

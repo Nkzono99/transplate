@@ -73,6 +73,7 @@ test('Elsevier front matter after begin-document is excluded from manuscript par
 test('Japanese selection writes only Japanese TeX and preserves CRLF and BOM', async () => {
   const { root, service, project } = await fixture(true);
   const source = project.documents.ja.paragraphs[1];
+  const originalJapanese = await readFile(path.join(root, source.file), 'utf8');
   const enFile = path.join(root, 'manuscript/en/sections/introduction.tex');
   const originalEnglish = await readFile(enFile, 'utf8');
   const selected = await service.select({ language: 'ja', paragraphId: source.id, quote: '粒子シミュレーションでは' });
@@ -82,6 +83,8 @@ test('Japanese selection writes only Japanese TeX and preserves CRLF and BOM', a
   const content = await readFile(path.join(root, source.file), 'utf8');
   assert.ok(content.startsWith('\uFEFF'));
   assert.ok(!/(?<!\r)\n/.test(content));
+  assert.ok(content.includes(`%> [selection] ${selected.quote}\r\n`));
+  assert.doesNotMatch(content, /% (?:transplate|transpalate):comment/);
   assert.match(content, /%> 結論を先に。\r\n%> \\input\{evil\}/);
   assert.equal(saved.comments.length, 1);
   assert.equal(saved.comments[0].quote, selected.quote);
@@ -89,6 +92,7 @@ test('Japanese selection writes only Japanese TeX and preserves CRLF and BOM', a
   const removed = await service.removeComment(saved.comments[0].id);
   assert.equal(removed.comments.length, 0);
   assert.equal(removed.documents.ja.paragraphs[1].hash, source.hash);
+  assert.equal(await readFile(path.join(root, source.file), 'utf8'), originalJapanese);
 });
 
 test('English selection writes only English TeX even while reading Japanese counterpart', async () => {
@@ -138,6 +142,33 @@ test('legacy inline and multiline paperops comments remain readable', () => {
   assert.equal(comments[0].body, 'paragraph\ncontinued');
   assert.equal(comments[1].body, 'sentence');
   assert.ok(comments.every(c => !c.managed));
+});
+
+test('plain comments remain separate and individually removable beside an existing paperops comment', async () => {
+  const { root, service, project } = await fixture();
+  const source = project.documents.ja.paragraphs[0];
+  const file = path.join(root, source.file);
+  const original = '\uFEFF%> 既存の添削\r\n' + source.raw.replace('\n', '\r\n') + '\n';
+  await writeFile(file, original);
+  const before = await service.refresh();
+  const paragraph = before.documents.ja.paragraphs[0];
+  const add = (quote: string, body: string) => service.comment({ paragraphId: paragraph.id, expectedHash: paragraph.hash, quote, body });
+
+  await add('本研究では', '最初の添削\n[selection] と書いても本文の一部');
+  const saved = await add('後者を使うと', '次の添削');
+  assert.deepEqual(saved.comments.map(({ quote, body, managed }) => ({ quote, body, managed })), [
+    { quote: '', body: '既存の添削', managed: false },
+    { quote: '本研究では', body: '最初の添削\n[selection] と書いても本文の一部', managed: true },
+    { quote: '後者を使うと', body: '次の添削', managed: true },
+  ]);
+  assert.equal(new Set(saved.comments.map(comment => comment.id)).size, 3);
+  const written = await readFile(file, 'utf8');
+  assert.match(written, /^\uFEFF%> 既存の添削\r\n%\r\n%> \[selection\] 本研究では\r\n/);
+  assert.match(written, /本文の一部\r\n%\r\n%> \[selection\] 後者を使うと\r\n/);
+  const removed = await service.removeComment(saved.comments[1].id);
+  assert.deepEqual(removed.comments.map(comment => comment.body), ['既存の添削', '次の添削']);
+  await service.removeComment(removed.comments[1].id);
+  assert.equal(await readFile(file, 'utf8'), original);
 });
 
 test('early Transpalate comment and pair markers remain readable and removable', async () => {

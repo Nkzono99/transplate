@@ -26,9 +26,9 @@ test('a new snapshot keeps unchanged read sentences even when paragraph IDs shif
   const progress = summarizeReading(after, valid);
   assert.equal(valid.size, 2);
   assert.equal(progress.masks.get('c'), '10');
-  assert.deepEqual(progress.sections.get('abstract'), { read: 1, total: 1 });
-  assert.deepEqual(progress.sections.get('chapter'), { read: 1, total: 3 });
-  assert.deepEqual(progress.sections.get('section'), { read: 1, total: 2 });
+  assert.deepEqual(progress.sections.get('abstract'), { read: 1, total: 1, flagged: 0, commented: 0, both: 0 });
+  assert.deepEqual(progress.sections.get('chapter'), { read: 1, total: 3, flagged: 0, commented: 0, both: 0 });
+  assert.deepEqual(progress.sections.get('section'), { read: 1, total: 2, flagged: 0, commented: 0, both: 0 });
   assert.equal(progress.read, 2);
   assert.equal(progress.total, 4);
   assert.equal(summarizeReading(before, valid).masks.get('b'), '10', 'A reverted edit must be read again');
@@ -38,6 +38,17 @@ test('identical occurrences can be read individually', () => {
   const index = indexReading(manuscript([['a', 'section', 'No data. No data.']]));
   const first = index.byParagraph.get('a')!.keys[0]!;
   assert.equal(summarizeReading(index, new Set([first])).masks.get('a'), '10');
+});
+
+test('the reading gauge counts annotations only on read sentences and counts overlaps once', () => {
+  const index = indexReading(manuscript([['a', 'section', 'Plain sentence. Flagged sentence. Commented sentence. Both markers. Still unread.']]));
+  const keys = [...index.keys];
+  const progress = summarizeReading(index, new Set(keys.slice(0, 4)), new Set([keys[1], keys[3], keys[4]]), new Map([['a', '00111']]));
+  const expected = { read: 4, total: 5, flagged: 1, commented: 1, both: 1 };
+  assert.deepEqual(progress.sections.get('chapter'), expected);
+  assert.deepEqual(progress.sections.get('section'), expected);
+  assert.equal(progress.flagged + progress.commented + progress.both, 3);
+  assert.equal(progress.masks.get('a'), '11110');
 });
 
 test('Pull marks changed and additional sentences and skips text under renamed pair IDs', () => {

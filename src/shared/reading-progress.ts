@@ -3,7 +3,7 @@ import { splitSentences } from './sentences';
 import { readable } from './manuscript-text';
 
 export type ReadMarks = Record<Language, ReadonlySet<string>>;
-export type ReadingCount = { read: number; total: number };
+export type ReadingCount = { read: number; total: number; flagged: number; commented: number; both: number };
 export type ReadingIndex = {
   keys: Set<string>;
   byParagraph: Map<string, { hash: string; keys: (string | undefined)[]; headings: string[] }>;
@@ -92,24 +92,38 @@ export function pruneReadMarks(index: ReadingIndex, marks: ReadonlySet<string>):
   return valid.length === marks.size ? marks : new Set(valid);
 }
 
-export function summarizeReading(index: ReadingIndex, marks: ReadonlySet<string>) {
-  const sections = new Map<string, ReadingCount>([...index.totals].map(([id, total]) => [id, { read: 0, total }]));
+export function summarizeReading(index: ReadingIndex, marks: ReadonlySet<string>, flags: ReadonlySet<string> = noMarks, comments?: ReadonlyMap<string, string>) {
+  const sections = new Map<string, ReadingCount>([...index.totals].map(([id, total]) => [id, { read: 0, total, flagged: 0, commented: 0, both: 0 }]));
   // Scalar masks keep unchanged ReaderParagraph props identical when a single sentence is marked.
   const masks = new Map<string, string>();
-  let read = 0;
+  const progress: ReadingCount = { read: 0, total: index.keys.size, flagged: 0, commented: 0, both: 0 };
   for (const [id, paragraph] of index.byParagraph) {
-    let mask = '', completed = 0;
-    for (const key of paragraph.keys) {
-      if (key === undefined) mask += '-';
-      else if (marks.has(key)) { mask += '1'; completed++; }
-      else mask += '0';
+    let mask = '', completed = 0, flagged = 0, commented = 0, both = 0;
+    const commentMask = comments?.get(id);
+    for (let i = 0; i < paragraph.keys.length; i++) {
+      const key = paragraph.keys[i];
+      if (key === undefined) { mask += '-'; continue; }
+      if (!marks.has(key)) { mask += '0'; continue; }
+      mask += '1';
+      completed++;
+      if (flags.has(key)) {
+        if (commentMask?.[i] === '1') both++;
+        else flagged++;
+      } else if (commentMask?.[i] === '1') commented++;
     }
     masks.set(id, mask);
-    read += completed;
+    progress.read += completed;
+    progress.flagged += flagged;
+    progress.commented += commented;
+    progress.both += both;
     for (const heading of paragraph.headings) {
       const count = sections.get(heading);
-      if (count) count.read += completed;
+      if (!count) continue;
+      count.read += completed;
+      count.flagged += flagged;
+      count.commented += commented;
+      count.both += both;
     }
   }
-  return { read, total: index.keys.size, sections, masks };
+  return { ...progress, sections, masks };
 }

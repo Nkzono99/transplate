@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { emptyReadMarks, indexReading, type ReadMarks } from '../shared/reading-progress';
-import type { Language, Project, SelectionResult } from '../shared/types';
+import type { DocumentInfo, Language, Project, SelectionResult } from '../shared/types';
 
 type ReviewMarks = { flags: ReadMarks; changes: ReadMarks };
 type Ledger = Map<string, ReviewMarks>;
@@ -21,24 +21,32 @@ function loadMarks(): Ledger {
   } catch { return new Map(); }
 }
 
+export function useReviewMasks(doc: DocumentInfo | undefined, flagKeys: ReadonlySet<string>, changeKeys: ReadonlySet<string>, readKeys: ReadonlySet<string>) {
+  const markedParagraphs = useMemo(() => {
+    if (!doc || (!flagKeys.size && !changeKeys.size)) return;
+    return [...indexReading(doc).byParagraph].filter(([, paragraph]) =>
+      paragraph.keys.some(key => key && (flagKeys.has(key) || changeKeys.has(key))));
+  }, [doc, flagKeys, changeKeys]);
+  return useMemo(() => {
+    if (!markedParagraphs?.length) return;
+    const byParagraph = new Map<string, string>();
+    for (const [id, paragraph] of markedParagraphs) {
+      const mask = paragraph.keys.map(key => {
+        if (!key) return '0';
+        return String(Number(flagKeys.has(key)) + 2 * Number(changeKeys.has(key) && !readKeys.has(key)));
+      }).join('');
+      if (/[^0]/.test(mask)) byParagraph.set(id, mask);
+    }
+    return byParagraph.size ? byParagraph : undefined;
+  }, [markedParagraphs, flagKeys, changeKeys, readKeys]);
+}
+
 export function useReviewMarks(project: Project | null, language: Language, onError: (message: string) => void) {
   const [ledger, setLedger] = useState(loadMarks);
   const current = useRef(ledger);
   const root = project?.root;
   const doc = project?.documents[language];
   const { flags, changes } = (root ? ledger.get(root) : undefined) ?? emptyMarks;
-  const masks = useMemo(() => {
-    if (!doc || (!flags[language].size && !changes[language].size)) return;
-    const byParagraph = new Map<string, string>();
-    for (const [id, paragraph] of indexReading(doc).byParagraph) {
-      const mask = paragraph.keys.map(key => {
-        if (!key) return '0';
-        return String(Number(flags[language].has(key)) + 2 * Number(changes[language].has(key)));
-      }).join('');
-      if (/[^0]/.test(mask)) byParagraph.set(id, mask);
-    }
-    return byParagraph;
-  }, [doc, flags, changes, language]);
 
   function update(root: string, entry: ReviewMarks) {
     const next = new Map(current.current);
@@ -76,5 +84,5 @@ export function useReviewMarks(project: Project | null, language: Language, onEr
     update(root, { ...entry, changes: decodeMarks(changed) });
   }
 
-  return { masks, toggleFlag, recordPull };
+  return { flags: flags[language], changes: changes[language], toggleFlag, recordPull };
 }

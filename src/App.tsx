@@ -8,7 +8,7 @@ import { FloatingComment, openCommentHost } from './components/FloatingComment';
 import { CloneForm } from './components/CloneForm';
 import { ReadingGauge } from './components/ReadingGauge';
 import { useReadingProgress } from './components/use-reading-progress';
-import { useReviewMarks } from './components/use-review-marks';
+import { useReviewMarks, useReviewMasks } from './components/use-review-marks';
 import appIcon from './assets/app-icon.svg';
 import { TexContent } from './components/TexContent';
 import { SentenceText } from './components/SentenceText';
@@ -67,8 +67,6 @@ export function App() {
   const persistenceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const reading = useReadingProgress(project, language, readingMode, setError);
-  const reviewMarks = useReviewMarks(project, language, setError);
   const [notice, setNotice] = useState('');
   const [modal, setModal] = useState<Modal>(null);
   const [cloneURL, setCloneURL] = useState('');
@@ -111,6 +109,9 @@ export function App() {
   const commentHighlights = useMemo(() => doc && project?.comments.length
     ? indexCommentHighlights(doc, project.comments.filter(comment => comment.language === language), showPdfComments)
     : undefined, [doc, project?.comments, language, showPdfComments]);
+  const reviewMarks = useReviewMarks(project, language, setError);
+  const reading = useReadingProgress(project, language, readingMode, setError, reviewMarks.flags, commentHighlights?.masks);
+  const reviewMasks = useReviewMasks(doc, reviewMarks.flags, reviewMarks.changes, reading.readKeys);
   const navigation = useMemo(() => (doc?.paragraphs ?? []).flatMap(paragraph => splitSentences(paragraph.raw).flatMap(sentence => {
     const quote = readable(resolveTexReferences(sentence.renderRaw ?? sentence.raw, doc?.tex?.references));
     return /[\p{L}\p{N}]/u.test(quote) ? [{ paragraph, index: sentence.index, quote }] : [];
@@ -350,6 +351,18 @@ export function App() {
     }
   }
 
+  function markSentenceRead(selected: SelectionResult | null) {
+    const result = reading.markRead(selected);
+    if (result?.completedParagraph && !(mode === 'pdf' && pdf) && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      document.getElementById(result.completedParagraph)?.animate([
+        { backgroundColor: 'transparent' },
+        { backgroundColor: 'color-mix(in srgb, var(--theme-accent-soft) 62%, transparent)', offset: .22 },
+        { backgroundColor: 'transparent' },
+      ], { id: 'paragraph-reading-complete', duration: 560, easing: 'ease-out' });
+    }
+    return result;
+  }
+
   function onDocumentKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (modal || showUpdates || event.nativeEvent.isComposing || (event.target as Element).closest('input,textarea,select,button,[contenteditable=true]')) return;
     const key = shortcut(event.nativeEvent);
@@ -357,6 +370,7 @@ export function App() {
       event.preventDefault();
       if (event.repeat) return;
       const flagged = reviewMarks.toggleFlag(selection);
+      if (flagged) markSentenceRead(selection);
       if (flagged !== undefined && mode === 'pdf' && pdf) setNotice(flagged ? 'あとで確認に追加しました。フラグは本文で表示されます。' : 'フラグを外しました');
       return;
     }
@@ -365,20 +379,10 @@ export function App() {
       if (key === 'Shift+Space') {
         const paragraphId = reading.markUnread(selection);
         if (paragraphId) { event.preventDefault(); cancelParagraphPulse(paragraphId); return; }
-      } else {
-        const result = reading.markRead(selection);
-        if (result) {
-          event.preventDefault();
-          if (result.completedParagraph && !(mode === 'pdf' && pdf) && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            document.getElementById(result.completedParagraph)?.animate([
-              { backgroundColor: 'transparent' },
-              { backgroundColor: 'color-mix(in srgb, var(--theme-accent-soft) 62%, transparent)', offset: .22 },
-              { backgroundColor: 'transparent' },
-            ], { id: 'paragraph-reading-complete', duration: 560, easing: 'ease-out' });
-          }
-          void navigateSentence(1);
-          return;
-        }
+      } else if (markSentenceRead(selection)) {
+        event.preventDefault();
+        void navigateSentence(1);
+        return;
       }
     }
     if (!interaction.keyboard) return;
@@ -401,6 +405,7 @@ export function App() {
     const selectedDraftKey = draftKey;
     const selectionSequence = sequence.current;
     const saved = await perform('コメントを保存', () => api.comment({ paragraphId: selected.source.id, expectedHash: selected.source.hash, quote: selected.quote, body }), p => {
+      markSentenceRead(selected);
       const draftUnchanged = drafts.current[selectedDraftKey] === body;
       if (draftUnchanged) drafts.current = { ...drafts.current, [selectedDraftKey]: '' };
       if (currentView.current) currentView.current.drafts = drafts.current;
@@ -587,7 +592,7 @@ export function App() {
               <article className={`paper ${mode === 'tex' ? 'source-paper' : 'manuscript-prose'}`} lang={language} style={{ '--reader-scale': zoom } as React.CSSProperties}
                 onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect} onContextMenu={event => { if (interaction.mouse !== 'shift-flip' && onReaderSelect(event, true)) { event.preventDefault(); event.stopPropagation(); } }}>
                 <div className="paper-eyebrow">{language === 'ja' ? '日本語原稿' : 'ENGLISH MANUSCRIPT'}<span>{mode === 'tex' ? 'TEX SOURCE' : 'READING VIEW'}</span></div><h1>{project.title}</h1><div className="paper-rule" />
-                <ReaderBody paragraphs={paragraphs} headings={sections} commentMasks={commentHighlights?.masks} language={language} code={mode === "tex"} selectedId={selection?.source.id} selectedIndices={selection?.selectedIndices} flips={flips} onComment={beginComment} readingMasks={mode === 'tex' ? undefined : readingSummary?.masks} reviewMasks={reviewMarks.masks} />
+                <ReaderBody paragraphs={paragraphs} headings={sections} commentMasks={commentHighlights?.masks} language={language} code={mode === "tex"} selectedId={selection?.source.id} selectedIndices={selection?.selectedIndices} flips={flips} onComment={beginComment} readingMasks={mode === 'tex' ? undefined : readingSummary?.masks} reviewMasks={reviewMasks} />
                 <div className="paper-end">{language === 'ja' ? '原稿の終わり' : 'END OF MANUSCRIPT'}</div>
               </article>
             </>}
