@@ -16,11 +16,20 @@ const api: DesktopAPI = {
     ipcRenderer.on('update:open', listener);
     return () => ipcRenderer.removeListener('update:open', listener);
   },
+  closeCommentWindow: () => ipcRenderer.invoke('comment-window:close'),
+  focusReviewWindow: target => ipcRenderer.invoke('comment-window:focus', target),
+  pinCommentWindow: pinned => ipcRenderer.invoke('comment-window:pin', pinned),
+  onCommentWindowClosed: listener => {
+    const handler = () => listener();
+    ipcRenderer.on('comment-window:closed', handler);
+    return () => ipcRenderer.removeListener('comment-window:closed', handler);
+  },
   initial: () => ipcRenderer.invoke('project:initial'),
   recent: () => ipcRenderer.invoke('project:recent'),
   activate: root => ipcRenderer.invoke('project:activate', root),
   open: () => ipcRenderer.invoke('project:open'),
-  clone: url => ipcRenderer.invoke('project:clone', url),
+  githubRepositories: () => ipcRenderer.invoke('project:github-repositories'),
+  clone: request => ipcRenderer.invoke('project:clone', request),
   refresh: () => ipcRenderer.invoke('project:refresh'),
   pdf: language => ipcRenderer.invoke('project:pdf', language),
   figure: request => ipcRenderer.invoke('project:figure', request),

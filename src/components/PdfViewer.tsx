@@ -105,7 +105,7 @@ const Page = memo(function Page({ document, number, scale, initialSize, language
           onMouseDown={event => { event.stopPropagation(); shifted.current = false; }}
           onMouseUp={event => void overlaySelect(event)} onContextMenu={event => { if (mouseMode !== 'shift-flip') void overlaySelect(event, true); }} title="クリックで選択・反転">
           <div className="pdf-flip-heading"><span>{language.toUpperCase()} → {entry.targetLanguage.toUpperCase()}</span><small>{entry.sentences.some(s => s.estimated) ? '文対応は推定' : '対訳'}</small><button aria-label="元の文に戻す" onClick={restore}><X size={13} /></button></div>
-          <div className="pdf-flip-text"><TexContent language={entry.targetLanguage} raw={entry.sentences.map(match => match.targetRaw).join(' ')} /></div>
+          <div className="pdf-flip-text manuscript-prose" lang={entry.targetLanguage}><TexContent language={entry.targetLanguage} raw={entry.sentences.map(match => match.targetRaw).join(' ')} /></div>
         </div>
       </div>;
     })}

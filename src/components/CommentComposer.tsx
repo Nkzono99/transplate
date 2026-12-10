@@ -1,23 +1,25 @@
-import { memo, useState, type RefObject } from 'react';
+import { memo, useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
 import { MessageSquare, Plus } from 'lucide-react';
 import type { Language } from '../shared/types';
 import { shortcut } from '../shared/interaction';
 
 /** Typing updates this small subtree; draft persistence does not rerender the workbench. */
-export const CommentComposer = memo(function CommentComposer({ initialValue, draftKey, language, busy, inputRef, onDraft, onSave, onReturnToDocument }: {
-  initialValue: string; draftKey: string; language: Language; busy: boolean;
+export const CommentComposer = memo(function CommentComposer({ draft, draftKey, language, busy, inputRef, onDraft, onSave, onReturnToDocument, headingAction }: {
+  draft: string; draftKey: string; language: Language; busy: boolean;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   onDraft(key: string, value: string): void; onSave(body: string): Promise<boolean>;
   onReturnToDocument?: () => void;
+  headingAction?: ReactNode;
 }) {
-  const [value, setValue] = useState(initialValue);
+  const [value, setValue] = useState(draft);
+  useLayoutEffect(() => setValue(draft), [draft]);
   async function save() {
     if (!value.trim() || busy) return;
     const submitted = value;
     if (await onSave(submitted)) setValue(current => current === submitted ? '' : current);
   }
   return <div className="comment-composer">
-    <div className="composer-heading"><MessageSquare size={15} /><strong>添削コメント</strong><span>{language === 'ja' ? '日本語' : 'English'}に保存</span></div>
+    <div className="composer-heading"><MessageSquare size={15} /><strong>添削コメント</strong><span>{language === 'ja' ? '日本語' : 'English'}に保存</span>{headingAction}</div>
     <textarea ref={inputRef} aria-label="添削コメント" placeholder="伝えたいこと、直したい表現を書く…" value={value}
       onChange={event => { setValue(event.target.value); onDraft(draftKey, event.target.value); }}
       onKeyDown={event => {

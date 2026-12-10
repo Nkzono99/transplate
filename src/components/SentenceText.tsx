@@ -9,7 +9,7 @@ import { TexList } from './TexList';
 function StableSentence({ raw, translated, indices, index, language, code, selected }: { raw: string; translated?: string; indices: number[]; index: number; language: Language; code: boolean; selected: boolean }) {
   const outer = useRef<HTMLSpanElement>(null), original = useRef<HTMLSpanElement>(null);
   const layer = useRef<HTMLSpanElement>(null), target = useRef<HTMLSpanElement>(null), indent = useRef<HTMLSpanElement>(null);
-  const { documents } = useTypesetting();
+  const { documents, fonts } = useTypesetting();
   useLayoutEffect(() => {
     if (!translated || code || !outer.current || !layer.current || !target.current || !original.current) return;
     const container = outer.current.closest<HTMLElement>('p,pre'); if (!container) return;
@@ -48,10 +48,10 @@ function StableSentence({ raw, translated, indices, index, language, code, selec
     observer.observe(container);
     document.fonts.addEventListener('loadingdone', measure);
     return () => { disposed = true; observer.disconnect(); document.fonts.removeEventListener('loadingdone', measure); };
-  }, [raw, translated, code, documents]);
+  }, [raw, translated, code, documents, fonts]);
   return <span ref={outer} className={`sentence${translated ? ' sentence-flipped' : ''}${selected ? ' sentence-selected' : ''}`} data-sentence={index} data-source-indices={indices.join(',')} data-flipped={!!translated} data-selected={selected} data-layout={translated ? code ? 'expanded' : 'measuring' : undefined} title="文を選択・反転">
     <span ref={original} className="sentence-original">{code ? raw : <TexContent raw={raw} translation={translated ? { raw: translated, language } : undefined} />}</span>
-    {translated && <span ref={layer} className="sentence-translation"><span ref={indent} className="sentence-indent" aria-hidden="true" /><span ref={target} className="sentence-translated-content">{code ? translated : <TexContent raw={translated} language={language} omitGraphics />}</span></span>}
+    {translated && <span ref={layer} className="sentence-translation"><span ref={indent} className="sentence-indent" aria-hidden="true" /><span ref={target} lang={language} className={`sentence-translated-content${code ? '' : ' manuscript-prose'}`}>{code ? translated : <TexContent raw={translated} language={language} omitGraphics />}</span></span>}
   </span>;
 }
 

@@ -1,8 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useDeferredValue } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Search, Send, Settings, Sparkles, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Language, PdfSource, Paragraph, Project, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
+import { FloatingComment, openCommentHost } from './components/FloatingComment';
+import { CloneForm } from './components/CloneForm';
 import appIcon from './assets/app-icon.svg';
 import { TexContent } from './components/TexContent';
 import { SentenceText } from './components/SentenceText';
@@ -14,6 +17,7 @@ import { readInteraction, mouseFlips, revealSentence, selectionContainsPoint, sh
 import { splitSentences } from './shared/sentences';
 import { readable } from './shared/manuscript-text';
 import { resolveTexReferences } from './shared/tex';
+import { readReaderFonts, readerFontStyle } from './shared/reader-fonts';
 const PdfViewer = lazy(() => import('./components/PdfViewer').then(module => ({ default: module.PdfViewer })));
 
 const api = window.transplate;
@@ -38,6 +42,11 @@ export function App() {
   const [flips, setFlips] = useState<SentenceFlips>({});
   const [flipReset, setFlipReset] = useState(0);
   const [interaction, setInteraction] = useState(() => readInteraction(localStorage.getItem('transplate.interaction')));
+  const [fonts, setFonts] = useState(() => readReaderFonts(localStorage.getItem('transplate.readerFonts')));
+  const fontStyles = useMemo(() => {
+    const ja = readerFontStyle('ja', fonts.ja), en = readerFontStyle('en', fonts.en);
+    return { '--manuscript-font-ja': ja.family, '--manuscript-font-en': en.family, '--manuscript-weight-ja': ja.weight, '--manuscript-weight-en': en.weight } as React.CSSProperties;
+  }, [fonts]);
   const [focusCommentOnSelect, setFocusCommentOnSelect] = useState(() => localStorage.getItem('transplate.focusCommentOnSelect') === 'true');
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [projectPicker, setProjectPicker] = useState(false);
@@ -69,13 +78,21 @@ export function App() {
   const sequence = useRef(0);
   const shifted = useRef(false);
   const selectionInput = useRef<HTMLTextAreaElement>(null);
+  const [commentHost, setCommentHost] = useState<HTMLElement | null>(null);
   const documentArea = useRef<HTMLDivElement>(null);
   const sentenceReveal = useRef(0);
   const pdfCommandSequence = useRef(0);
   const [pdfCommand, setPdfCommand] = useState<PdfKeyboardCommand>();
-  const focusDocument = useCallback(() => documentArea.current?.focus({ preventScroll: true }), []);
+  const focusDocument = useCallback(() => {
+    if (commentHost && !document.hasFocus()) void api?.focusReviewWindow('document').catch(() => {});
+    documentArea.current?.focus({ preventScroll: true });
+  }, [commentHost]);
   const focusComment = useCallback(() => {
-    if (selectionInput.current) selectionInput.current.focus({ preventScroll: true });
+    const input = selectionInput.current;
+    if (input) {
+      input.focus({ preventScroll: true });
+      if (input.ownerDocument !== document) void api?.focusReviewWindow('comment').catch(() => {});
+    }
     else {
       setSideTab('review');
       requestAnimationFrame(() => {
@@ -152,6 +169,10 @@ export function App() {
     api.updates().then(setUpdateState).catch(() => {});
     return () => { stop(); stopOpen(); };
   }, []);
+  useEffect(() => api?.onCommentWindowClosed(() => {
+    setCommentHost(null);
+    setSideTab('review');
+  }), []);
   useEffect(() => {
     rememberView(false);
     scheduleViewSave();
@@ -187,6 +208,7 @@ export function App() {
   }, [project?.root, language, doc?.pdfTime, mode, assetVersion]);
 
   useEffect(() => { localStorage.setItem('transplate.interaction', JSON.stringify(interaction)); }, [interaction]);
+  useEffect(() => { localStorage.setItem('transplate.readerFonts', JSON.stringify(fonts)); }, [fonts]);
   useEffect(() => { localStorage.setItem('transplate.focusCommentOnSelect', String(focusCommentOnSelect)); }, [focusCommentOnSelect]);
   useEffect(() => { if (api) api.recent().then(setRecentProjects).catch(() => {}); }, [project?.root]);
   useEffect(() => {
@@ -235,11 +257,13 @@ export function App() {
       }
       if (request.interaction === 'flip') window.getSelection()?.removeAllRanges();
       if (focus !== false) requestAnimationFrame(() => {
-        if (id === sequence.current && !document.querySelector('[role="dialog"]')) (focus ?? focusCommentOnSelect ? selectionInput.current : documentArea.current)?.focus({ preventScroll: true });
+        if (id !== sequence.current || document.querySelector('[role="dialog"]')) return;
+        if (focus ?? focusCommentOnSelect) focusComment();
+        else focusDocument();
       });
       return result;
     } catch (err) { if (id === sequence.current) setError((err as Error).message); }
-  }, [busy, project, focusCommentOnSelect, mode, pdf]);
+  }, [busy, project, focusCommentOnSelect, mode, pdf, focusComment, focusDocument]);
 
   const offerComment = useCallback((request: SelectionRequest, point: { x: number; y: number }) => {
     void choose({ ...request, interaction: undefined });
@@ -338,6 +362,22 @@ export function App() {
     return !!saved;
   }
 
+  function detachComment() {
+    if (commentHost || !api) return;
+    const host = openCommentHost();
+    if (!host) { setError('添削コメントの別ウィンドウを開けませんでした。'); return; }
+    setCommentHost(host);
+    requestAnimationFrame(focusComment);
+  }
+
+  const composer = project && selection ? <CommentComposer
+    key={`${project.root}:${draftKey}`} draft={drafts.current[draftKey] ?? ''} draftKey={draftKey}
+    language={selection.source.language} busy={!!busy || !!modal || showUpdates} inputRef={selectionInput}
+    onDraft={recordDraft} onSave={saveComment}
+    onReturnToDocument={interaction.keyboard && !modal && !showUpdates ? focusDocument : undefined}
+    headingAction={!commentHost && api ? <button className="icon-button" title="別ウィンドウで開く" aria-label="添削コメントを別ウィンドウで開く" onClick={detachComment}><ArrowUpRight size={15} /></button> : undefined}
+  /> : null;
+
   function changeCounterpart(targetId: string) {
     if (!selection) return;
     const target = selection.candidates.find(p => p.id === targetId);
@@ -365,7 +405,7 @@ export function App() {
   const chaptered = sections.some(heading => heading.kind === 'chapter');
   const comments = useMemo(() => project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [], [project?.comments, commentFilter]);
 
-  return <PreviewProvider project={project} language={language} assetVersion={assetVersion}><div className={`app${shift ? ' is-shifting' : ''}`}>
+  return <PreviewProvider project={project} language={language} assetVersion={assetVersion} fonts={fonts}><div className={`app${shift ? ' is-shifting' : ''}`} style={fontStyles}>
     <header className="app-header">
       <div className="brand"><span className="brand-symbol"><img src={appIcon} alt="" aria-hidden="true" /></span><span>transplate<span className="brand-period">.</span></span><span className="preview-tag">DESKTOP</span></div>
       <div className="project-switcher">
@@ -410,7 +450,7 @@ export function App() {
           <div className="document-scroll" ref={documentArea} tabIndex={0} role="region" aria-label="原稿の選択操作" onKeyDown={onDocumentKeyDown} onScroll={() => setCommentAction(null)}>
             {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}<button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button></div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} mouseMode={interaction.mouse} keyboardCommand={pdfCommand?.data === pdf ? pdfCommand : undefined} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
               {mode === 'pdf' && <div className="build-banner"><FileText size={19} /><div><strong>まだ PDF がありません</strong><span>現在は本文プレビューです。TeX をビルドすると組版された PDF を表示します。</span></div><button className="button-outline" disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を作成しました'); })}>TeX をビルド</button></div>}
-              <article className={`paper ${mode === 'tex' ? 'source-paper' : ''}`} style={{ '--reader-scale': zoom } as React.CSSProperties}
+              <article className={`paper ${mode === 'tex' ? 'source-paper' : 'manuscript-prose'}`} lang={language} style={{ '--reader-scale': zoom } as React.CSSProperties}
                 onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect} onContextMenu={event => { if (interaction.mouse !== 'shift-flip' && onReaderSelect(event, true)) { event.preventDefault(); event.stopPropagation(); } }}>
                 <div className="paper-eyebrow">{language === 'ja' ? '日本語原稿' : 'ENGLISH MANUSCRIPT'}<span>{mode === 'tex' ? 'TEX SOURCE' : 'READING VIEW'}</span></div><h1>{project.title}</h1><div className="paper-rule" />
                 <ReaderBody paragraphs={paragraphs} headings={sections} comments={project.comments} filter={renderedFilter} language={language} code={mode === "tex"} selectedId={selection?.source.id} selectedIndices={selection?.selectedIndices} flips={flips} onComment={beginComment} />
@@ -423,21 +463,26 @@ export function App() {
 
         <aside className="review-panel">
           <div className="review-tabs"><button className={sideTab === 'review' ? 'active' : ''} onClick={() => setSideTab('review')}><Languages size={15} />対訳と添削</button><button className={sideTab === 'comments' ? 'active' : ''} onClick={() => setSideTab('comments')}><MessageSquare size={14} />コメント<span>{project.comments.length}</span></button></div>
-          {sideTab === 'review' ? selection ? <div className="review-content"><div className="review-context"><div className="review-heading"><span>選択した文章</span><button className="icon-button" title="選択を閉じる" onClick={() => setSelection(null)}><X size={14} /></button></div><div className="source-quote"><span className="language-badge">{selection.source.language.toUpperCase()}</span><p>{selection.quote}</p></div><div className="source-location" title={selection.source.file}>{selection.source.file.split('/').at(-1)}:{selection.source.line}<button title="原稿の段落を表示" onClick={() => focusParagraph(selection.source)}><ArrowUpRight size={12} /></button></div>
+          {sideTab === 'review' ? selection ? <div className="review-content"><div className="review-context"><div className="review-heading"><span>選択した文章</span><button className="icon-button" title="選択を閉じる" onClick={() => setSelection(null)}><X size={14} /></button></div><div className="source-quote"><span className="language-badge">{selection.source.language.toUpperCase()}</span><p className="manuscript-prose" lang={selection.source.language}>{selection.quote}</p></div><div className="source-location" title={selection.source.file}>{selection.source.file.split('/').at(-1)}:{selection.source.line}<button title="原稿の段落を表示" onClick={() => focusParagraph(selection.source)}><ArrowUpRight size={12} /></button></div>
               <div className="translation-heading"><span><Languages size={14} />{names[other]}の対応する文</span><span className={`match-badge ${selection.match}`}>{selection.match === 'confirmed' ? '確認済み' : selection.match === 'marker' ? '対応 ID' : selection.match === 'estimated' ? '推定対応' : '未対応'}</span></div>
-              {selection.target ? <div className="translation-card"><TexContent omitGraphics language={other} raw={selection.sentences.length ? selection.sentences.map(match => match.targetRaw).join(' ') : selection.target.raw} />{selection.sentences.some(match => match.estimated) && <small className="sentence-estimate">文の順序・長さからの推定対応</small>}</div> : <p className="muted empty-translation">対応する段落を選択してください。</p>}
+              {selection.target ? <div className="translation-card manuscript-prose" lang={selection.target.language}><TexContent omitGraphics language={other} raw={selection.sentences.length ? selection.sentences.map(match => match.targetRaw).join(' ') : selection.target.raw} />{selection.sentences.some(match => match.estimated) && <small className="sentence-estimate">文の順序・長さからの推定対応</small>}</div> : <p className="muted empty-translation">対応する段落を選択してください。</p>}
               <details className="alignment-details"><summary>対応を確認・変更<ChevronDown size={13} /></summary><p>推定は同じファイル名・段落順によるものです。内容を確かめ、正しい対応を保存してください。</p><label>対応する段落<select aria-label="対応する段落" value={selection.target?.id ?? ''} onChange={e => changeCounterpart(e.target.value)}><option value="">選択してください</option>{selection.candidates.map(p => <option key={p.id} value={p.id}>{p.key} · {p.ordinal + 1} · {p.text.slice(0, 60)}</option>)}</select></label><button className="button-outline full" disabled={!selection.target || !!busy} onClick={() => void perform('対応を保存', () => api!.align(selection.source.id, selection.target!.id), p => { setProject(p); setSelection({ ...selection, match: 'confirmed' }); setNotice('日英の対応を保存しました'); })}><Check size={13} />この対応を保存</button></details>
               <div className="review-note"><Check size={13} /><span>対訳を見ていても、コメントの保存先は<br /><strong>{names[selection.source.language]}の原稿</strong>です。</span></div>
-              </div><CommentComposer key={`${project.root}:${draftKey}`} initialValue={drafts.current[draftKey] ?? ""} draftKey={draftKey} language={selection.source.language} busy={!!busy} inputRef={selectionInput} onDraft={recordDraft} onSave={saveComment} onReturnToDocument={interaction.keyboard && !modal && !showUpdates ? focusDocument : undefined} />
+              </div>{commentHost ? <div className="comment-detached"><button className="quiet" onClick={focusComment}><ArrowUpRight size={14} />別ウィンドウのコメント欄へ</button></div> : composer}
             </div> : <div className="review-empty"><div className="empty-symbol"><Languages size={30} /><span>↔</span></div><h3>選んで、コメントする。</h3><p>ドラッグで文章を選択して、<br />「コメント」で添削できます。<br />本文の反転は不要です。</p><div className="shortcut-example"><span>JA</span><span>日本語を選ぶ</span><ChevronRight size={13} /><span>EN</span></div><div className="shortcut-example"><span>EN</span><span>英語を選ぶ</span><ChevronRight size={13} /><span>JA</span></div><small>左クリックで選択、右クリックで対訳。</small></div> : <div className="comments-content"><div className="comment-filters">{(['all', 'ja', 'en'] as const).map(l => <button key={l} className={commentFilter === l ? 'active' : ''} onClick={() => setCommentFilter(l)}>{l === 'all' ? 'すべて' : names[l]}</button>)}</div>{!comments.length && <div className="no-comments"><MessageSquare size={26} /><p>まだコメントはありません。</p></div>}{comments.map(c => <div className="comment-card" key={c.id}><div><span className="language-badge">{c.language.toUpperCase()}</span><span className="comment-filename" title={c.file}>{c.file.split('/').at(-1)}:{c.line}</span>{c.managed && <button className="icon-button" title="このコメントを削除" aria-label="このコメントを削除" disabled={!!busy} onClick={() => void perform('コメントを削除', () => api!.removeComment(c.id), setProject)}><Trash2 size={13} /></button>}</div>{c.quote && <blockquote>{c.quote}</blockquote>}<p>{c.body}</p><span className="saved-label"><Check size={11} />TeX に保存済み</span></div>)}</div>}
           <div className="review-panel-footer"><span className="path-dot" />原稿はローカルに保存されます</div>
         </aside>
       </main>
     </>}
 
-    {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} interaction={interaction} onInteractionChange={setInteraction} />}
+    {commentHost && createPortal(<FloatingComment quote={selection?.quote} error={error} status={busy === 'コメントを保存' ? '保存中…' : notice.endsWith('TeX にコメントを保存しました') ? notice : undefined}
+      focusKey={modal || showUpdates ? undefined : interaction.focus} onReturn={focusDocument}
+      onDock={() => { void api!.closeCommentWindow().catch(err => setError(err.message)); }} onPin={pinned => api!.pinCommentWindow(pinned)}>{composer}</FloatingComment>, commentHost)}
+    {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} interaction={interaction} onInteractionChange={setInteraction} fonts={fonts} onFontChange={setFonts} />}
     {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setModal(null); }}><section className={`modal ${modal === 'git' ? 'git-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'clone' ? 'GitHub からクローン' : modal === 'git' ? 'Commit & Push' : '実行ログ'}><div className="modal-heading"><h2>{modal === 'clone' ? <><Github size={20} />GitHub からクローン</> : modal === 'git' ? <><GitCommitHorizontal size={21} />Commit & Push</> : '実行ログ'}</h2><button className="icon-button" aria-label="閉じる" disabled={!!busy} onClick={() => setModal(null)}><X size={18} /></button></div>
-      {modal === 'clone' ? <><p>paperops で執筆したリポジトリを開きます。<br />保存先のフォルダーは次の画面で選択します。</p><label>リポジトリ URL<input autoFocus placeholder="https://github.com/owner/paper-name" value={cloneURL} onChange={e => setCloneURL(e.target.value)} /></label><p className="small muted">認証には、PC に設定済みの Git / SSH 認証を使います。</p><button className="button-dark full" disabled={!cloneURL.trim() || !!busy} onClick={() => void perform('クローン中', () => api!.clone(cloneURL.trim()), p => { if (p) { rememberView(); displayProject(p); } })}><ArrowDown size={15} />クローンして開く</button></> : modal === 'log' ? <pre className="log-output">{log || 'まだ実行ログはありません。'}</pre> : project && <><div className="git-summary"><GitBranch size={14} />{project.git.branch}<span>↑{project.git.ahead} 未 Push · ↓{project.git.behind}</span></div><p className="small muted">コミットするファイルを選択してください。添削のある原稿と、保存した対応情報が初期選択されます。</p><div className="file-list">{project.git.files.length ? project.git.files.map(f => <label key={f.path}><input type="checkbox" checked={pickedFiles.includes(f.path)} onChange={e => { setPickedFiles(current => e.target.checked ? [...current, f.path] : current.filter(p => p !== f.path)); setDiff(''); }} /><code>{f.status}</code><span>{f.path}</span></label>) : <div className="clean-tree"><Check size={16} />変更はすべてコミット済みです。</div>}</div><button className="quiet" disabled={!pickedFiles.length || !!busy} onClick={() => void perform('差分を取得', () => api!.diff(pickedFiles), setDiff)}><Code2 size={14} />選択ファイルの差分を見る</button>{diff && <pre className="diff-output">{diff}</pre>}<label>コミットメッセージ<input value={message} onChange={e => setMessage(e.target.value)} /></label><div className="git-buttons"><button className="button-outline" disabled={!pickedFiles.length || !message.trim() || !!busy} onClick={() => void perform('コミット中', () => api!.commit(message, pickedFiles), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setPickedFiles([]); setDiff(''); setNotice('コミットしました'); })}><GitCommitHorizontal size={15} />Commit</button><button className="button-dark" disabled={!project.git.remote || !!busy} onClick={() => void perform('Push 中', () => api!.push(), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('Push が完了しました'); })}><ArrowUp size={15} />Push{project.git.ahead > 0 && ` (${project.git.ahead})`}</button></div><div className="remote-label">{project.git.remote || 'リモートが未設定です。Git で origin を設定してください。'}</div></>}
+      {modal === 'clone' && api ? <CloneForm api={api} busy={!!busy} url={cloneURL} onURLChange={setCloneURL} onClone={request => {
+        void perform('クローン中', () => api.clone(request), p => { if (p) { rememberView(); displayProject(p); } });
+      }} /> : modal === 'log' ? <pre className="log-output">{log || 'まだ実行ログはありません。'}</pre> : project && <><div className="git-summary"><GitBranch size={14} />{project.git.branch}<span>↑{project.git.ahead} 未 Push · ↓{project.git.behind}</span></div><p className="small muted">コミットするファイルを選択してください。添削のある原稿と、保存した対応情報が初期選択されます。</p><div className="file-list">{project.git.files.length ? project.git.files.map(f => <label key={f.path}><input type="checkbox" checked={pickedFiles.includes(f.path)} onChange={e => { setPickedFiles(current => e.target.checked ? [...current, f.path] : current.filter(p => p !== f.path)); setDiff(''); }} /><code>{f.status}</code><span>{f.path}</span></label>) : <div className="clean-tree"><Check size={16} />変更はすべてコミット済みです。</div>}</div><button className="quiet" disabled={!pickedFiles.length || !!busy} onClick={() => void perform('差分を取得', () => api!.diff(pickedFiles), setDiff)}><Code2 size={14} />選択ファイルの差分を見る</button>{diff && <pre className="diff-output">{diff}</pre>}<label>コミットメッセージ<input value={message} onChange={e => setMessage(e.target.value)} /></label><div className="git-buttons"><button className="button-outline" disabled={!pickedFiles.length || !message.trim() || !!busy} onClick={() => void perform('コミット中', () => api!.commit(message, pickedFiles), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setPickedFiles([]); setDiff(''); setNotice('コミットしました'); })}><GitCommitHorizontal size={15} />Commit</button><button className="button-dark" disabled={!project.git.remote || !!busy} onClick={() => void perform('Push 中', () => api!.push(), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('Push が完了しました'); })}><ArrowUp size={15} />Push{project.git.ahead > 0 && ` (${project.git.ahead})`}</button></div><div className="remote-label">{project.git.remote || 'リモートが未設定です。Git で origin を設定してください。'}</div></>}
     </section></div>}
     {commentAction && <button className="selection-comment-action" style={{ left: commentAction.x, top: commentAction.y }} onMouseDown={event => event.preventDefault()} onClick={() => void beginComment(commentAction.request)}><MessageSquare size={14} />コメント</button>}
     <button className="log-button" title="実行ログ" aria-label="実行ログ" onClick={() => setModal('log')}><Code2 size={13} /></button>

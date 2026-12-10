@@ -93,6 +93,11 @@ export interface CommentRequest {
   quote: string;
 }
 export interface OperationResult { project: Project; output: string }
+export interface GitHubRepository { name: string; visibility: 'public' | 'private' | 'internal' }
+export type GitHubRepositories =
+  | { status: 'ready'; account: string; repositories: GitHubRepository[] }
+  | { status: 'missing' | 'signed-out' | 'error' };
+export type CloneRequest = { url: string } | { repository: string };
 export interface UpdateState {
   version: string;
   background: boolean;
@@ -110,11 +115,16 @@ export interface DesktopAPI {
   installUpdate(): Promise<void>;
   onUpdate(listener: (state: UpdateState) => void): () => void;
   onUpdateSettings(listener: () => void): () => void;
+  closeCommentWindow(): Promise<void>;
+  focusReviewWindow(target: 'document' | 'comment'): Promise<void>;
+  pinCommentWindow(pinned: boolean): Promise<void>;
+  onCommentWindowClosed(listener: () => void): () => void;
   initial(): Promise<Project | null>;
   recent(): Promise<RecentProject[]>;
   activate(root: string): Promise<Project>;
   open(): Promise<Project | null>;
-  clone(url: string): Promise<Project | null>;
+  githubRepositories(): Promise<GitHubRepositories>;
+  clone(request: CloneRequest): Promise<Project | null>;
   refresh(): Promise<Project>;
   pdf(language: Language): Promise<PdfSource | null>;
   figure(request: FigureRequest): Promise<FigureAsset>;

@@ -7,8 +7,10 @@ import { ProjectService } from './project';
 import { git } from './git';
 import { LazyUpdater } from './lazy-updater';
 import { UpdateController } from './update-controller';
-import type { RecentProject } from '../src/shared/types';
+import type { CloneRequest, RecentProject } from '../src/shared/types';
 import { PdfSources } from './pdf-source';
+import { attachCommentWindow } from './comment-window';
+import { cloneTarget, githubRepositories } from './github-repositories';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'transplate-pdf', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 
@@ -81,9 +83,12 @@ if (primaryInstance) app.whenReady().then(async () => {
     { label: 'ヘルプ', submenu: [{ label: '更新を確認', click: () => { window.webContents.send('update:open'); void updates.check(); } }] },
   ]));
   window = new BrowserWindow({ width: 1480, height: 960, minWidth: 1020, minHeight: 680, backgroundColor: '#FBFBFB', title: 'Transplate', icon: path.join(here, process.platform === 'win32' ? '../dist/app-icon.ico' : '../dist/app-icon.png'), show: !process.env.TRANSPLATE_SMOKE, webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: process.env.TRANSPLATE_SMOKE !== '1' } });
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const commentWindow = attachCommentWindow(window, path.join(app.getPath('userData'), 'comment-window.json'), process.env.TRANSPLATE_SMOKE === '1');
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  handle('comment-window:close', () => commentWindow.close());
+  handle('comment-window:focus', target => commentWindow.focus(target));
+  handle('comment-window:pin', pinned => commentWindow.pin(pinned));
   handle('update:state', () => updates.snapshot());
   handle('update:background', enabled => updates.setBackground(enabled));
   handle('update:check', () => updates.check());
@@ -103,14 +108,14 @@ if (primaryInstance) app.whenReady().then(async () => {
     const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'], title: 'paper.toml があるプロジェクトを開く' });
     return result.canceled ? null : open(result.filePaths[0]);
   }, true);
-  handle('project:clone', async (url: string) => {
-    if (typeof url !== 'string' || !/^(?:https:\/\/github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+(?:\.git)?\/?$/.test(url)) throw new Error('GitHub の HTTPS または SSH URL を入力してください。');
-    const name = url.replace(/\/$/, '').split(/[/:]/).at(-1)!.replace(/\.git$/, '');
+  handle('project:github-repositories', githubRepositories);
+  handle('project:clone', async (request: CloneRequest) => {
+    const { name, url, config } = cloneTarget(request);
     const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'], title: 'クローン先の親フォルダーを選択' });
     if (result.canceled) return null;
     const destination = path.join(result.filePaths[0], name);
     if (await stat(destination).then(() => true, () => false)) throw new Error('同名のフォルダーが存在します。別の保存先を選んでください。');
-    await git(result.filePaths[0], ['clone', '--', url, destination]);
+    await git(result.filePaths[0], ['clone', ...config, '--', url, destination]);
     return open(destination);
   }, true);
   handle('project:refresh', () => service.refresh(), true);

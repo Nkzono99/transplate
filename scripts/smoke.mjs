@@ -4,6 +4,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
@@ -268,8 +269,10 @@ try {
   await window.getByRole('button', { name: 'コメントを追加', exact: true }).click();
   await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === '');
   await window.getByRole('status').waitFor();
+  await checkFloatingComment(sentence, reader);
   const japanese = await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8');
   assert.ok(japanese.includes('%> 境界条件を比較する目的を'));
+  assert.ok(japanese.includes('%> 別ウィンドウから記入したコメント。'));
   await screenshot('artifacts/review-ja.png');
   // Switch to the actual selectable PDF and select English while viewing the Japanese counterpart.
   await window.getByRole('button', { name: 'EN English', exact: true }).click();
@@ -557,9 +560,152 @@ try {
   const selectedBeforeDisabledKeys = await window.locator('.source-quote p').innerText();
   await reader.press('ArrowDown');
   assert.equal(await window.locator('.source-quote p').innerText(), selectedBeforeDisabledKeys);
+  await checkReaderFonts(sentence);
+  await checkGitHubPicker();
   assert.deepEqual(errors, []);
   console.log(`Desktop smoke passed: click/Shift flipping, comment without flipping, stable sentence layout, math/units/macros, PDF/SVG figures, project switching with drafts, Git review workflow.\nArtifacts: artifacts/review-ja.png, artifacts/review-en-pdf.png, artifacts/preview-figures.png\nTemporary project: ${root}`);
 } catch (error) {
   if (window) console.error('Desktop state:', await window.evaluate(() => ({ viewport: [innerWidth, innerHeight] })), await window.locator('.error-banner').allTextContents(), await window.locator('.source-quote p').allTextContents(), 'PDF flips:', await window.locator('.pdf-sentence-flip').count(), errors);
   throw error;
 } finally { await app.close(); }
+
+async function checkReaderFonts(sentence) {
+  await window.getByRole('button', { name: 'JA 日本語', exact: true }).click();
+  await window.getByRole('button', { name: '本文', exact: true }).click();
+  await sentence(0).click({ button: 'right' });
+  const flipped = sentence(0).locator('.sentence-translated-content');
+  await flipped.waitFor();
+  const paper = window.locator('.paper.manuscript-prose');
+  const fontFamily = locator => locator.evaluate(node => getComputedStyle(node).fontFamily);
+  const original = await fontFamily(paper);
+  const settings = window.getByRole('dialog', { name: '設定と更新' });
+  const settingsButton = window.getByRole('button', { name: '設定と更新', exact: true });
+  await settingsButton.click();
+  const japanese = settings.getByLabel('日本語の本文フォント');
+  const english = settings.getByLabel('英語の本文フォント');
+  await english.selectOption('cambria');
+  assert.equal(await fontFamily(paper), original);
+  assert.match(await fontFamily(flipped), /^Cambria[, ]/);
+  assert.match(await fontFamily(window.locator('.translation-card')), /^Cambria[, ]/);
+  const hasNoto = await japanese.locator('option[value="noto-serif"]').isEnabled();
+  if (hasNoto) {
+    await japanese.selectOption('noto-serif');
+    assert.match(await fontFamily(paper), /^"?Noto Serif JP/);
+    assert.equal(await paper.evaluate(node => getComputedStyle(node).fontWeight), '500');
+    assert.match(await fontFamily(flipped), /^Cambria[, ]/);
+  }
+  await settings.getByRole('button', { name: '設定を閉じる' }).click();
+  await window.getByRole('button', { name: 'EN English', exact: true }).click();
+  assert.match(await fontFamily(paper), /^Cambria[, ]/);
+  await window.reload();
+  await settingsButton.click();
+  assert.equal(await english.inputValue(), 'cambria');
+  assert.equal(await japanese.inputValue(), hasNoto ? 'noto-serif' : 'default');
+  await settings.getByRole('button', { name: '設定を閉じる' }).click();
+}
+
+async function checkGitHubPicker() {
+  const source = path.join(base, 'git-source');
+  const saveIn = path.join(base, 'clones');
+  const repo = 'review-team/paper-picker';
+  const remote = `https://github.com/${repo}.git`;
+  await cp('examples/demo-paper', source, { recursive: true });
+  await mkdir(saveIn);
+  const sourceGit = args => execFileSync('git', args, { cwd: source, windowsHide: true, encoding: 'utf8' });
+  sourceGit(['init']);
+  sourceGit(['add', '.']);
+  sourceGit(['-c', 'user.name=Clone test', '-c', 'user.email=clone@example.invalid', 'commit', '-m', 'Sample paper']);
+  await app.evaluate(({ ipcMain, dialog }, fixture) => {
+    ipcMain.removeHandler('project:github-repositories');
+    let requested = false;
+    ipcMain.handle('project:github-repositories', () => {
+      if (requested) return { status: 'signed-out' };
+      requested = true;
+      return { status: 'ready', account: 'reviewer', repositories: [
+        { name: fixture.repo, visibility: 'private' }, { name: 'reviewer/another', visibility: 'public' },
+      ] };
+    });
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [fixture.saveIn] });
+    // The clone uses a real Git process and an exact local URL rewrite in this test app only.
+    process.env.GIT_CONFIG_COUNT = '1';
+    process.env.GIT_CONFIG_KEY_0 = `url.${fixture.sourceURL}.insteadOf`;
+    process.env.GIT_CONFIG_VALUE_0 = fixture.remote;
+  }, { repo, remote, saveIn, sourceURL: pathToFileURL(source).href });
+
+  const open = window.getByRole('button', { name: 'GitHub からクローン', exact: true });
+  const picker = window.getByRole('dialog', { name: 'GitHub からクローン' });
+  const submit = picker.getByRole('button', { name: 'クローンして開く' });
+  await open.click();
+  await picker.getByText('@reviewer のリポジトリ', { exact: true }).waitFor();
+  await picker.getByRole('searchbox', { name: 'リポジトリを検索' }).fill('picker');
+  const list = picker.getByRole('listbox', { name: 'リポジトリ一覧' });
+  assert.deepEqual(await list.getByRole('option').allTextContents(), [`${repo} · 非公開`]);
+  await list.selectOption(repo);
+  await submit.click();
+  await picker.waitFor({ state: 'hidden' });
+  const cloned = path.join(saveIn, 'paper-picker');
+  const cloneGit = args => execFileSync('git', args, { cwd: cloned, windowsHide: true, encoding: 'utf8' });
+  assert.equal(cloneGit(['config', '--get', 'remote.origin.url']).trim(), remote);
+  assert.match(cloneGit(['config', '--local', '--get-all', 'credential.https://github.com.helper']), /!gh auth git-credential/);
+  assert.ok((await readFile(path.join(cloned, 'paper.toml'), 'utf8')).includes('[paper]'));
+
+  await open.click();
+  await picker.getByRole('status').filter({ hasText: 'gh auth login' }).waitFor();
+  await picker.getByLabel('リポジトリ URL', { exact: true }).fill(remote);
+  assert.equal(await submit.isEnabled(), true);
+  await picker.getByRole('button', { name: '閉じる', exact: true }).click();
+}
+
+async function checkFloatingComment(sentence, reader) {
+  const mainInput = window.getByLabel('添削コメント', { exact: true });
+  const draft = '別ウィンドウから記入したコメント。';
+  const detach = window.getByRole('button', { name: '添削コメントを別ウィンドウで開く' });
+  assert.equal(app.windows().length, 1, 'The comment editor starts docked');
+  await mainInput.fill(draft);
+  async function openEditor() {
+    const [popup] = await Promise.all([app.waitForEvent('window', { timeout: 10000 }), detach.click()]);
+    popup.setDefaultTimeout(15000);
+    popup.on('pageerror', error => errors.push(error.message));
+    const input = popup.getByLabel('添削コメント', { exact: true });
+    assert.equal(await input.inputValue(), draft);
+    await popup.waitForFunction(() => getComputedStyle(document.querySelector('.floating-comment')).display === 'flex');
+    assert.equal(await mainInput.count(), 0, 'Only the detached editor should be editable');
+    return { popup, input };
+  }
+  const { popup, input } = await openEditor();
+  const nativePinned = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.getParentWindow())?.isAlwaysOnTop());
+  assert.equal(await nativePinned(), true);
+  const pin = popup.getByRole('button', { name: '最前面', exact: true });
+  await pin.click();
+  await popup.getByRole('button', { name: '最前面', exact: true, pressed: false }).waitFor();
+  assert.equal(await nativePinned(), false);
+  const bounds = await app.evaluate(({ BrowserWindow, screen }) => {
+    const child = BrowserWindow.getAllWindows().find(win => win.getParentWindow());
+    const work = screen.getDisplayMatching(child.getBounds()).workArea;
+    child.setBounds({ x: work.x + 20, y: work.y + 20, width: 344, height: 310 });
+    return child.getBounds();
+  });
+  await sentence(1).click();
+  await popup.waitForFunction(() => document.querySelector('.floating-comment-quote')?.textContent.startsWith('計算領域を広げる'));
+  assert.equal(await input.inputValue(), '');
+  await reader.press('ArrowRight');
+  await popup.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添削コメント');
+  await input.press('ArrowLeft');
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
+  await sentence(0).click();
+  assert.equal(await input.inputValue(), draft);
+  await reader.press('ArrowRight');
+  await input.press('Control+Shift+f');
+  await window.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '原稿の選択操作');
+  assert.equal(await input.inputValue(), draft);
+  await popup.getByRole('button', { name: '右側に戻す', exact: true }).click();
+  assert.equal(await mainInput.inputValue(), draft);
+  assert.deepEqual(JSON.parse(await readFile(path.join(base, 'user-data', 'comment-window.json'), 'utf8')), bounds);
+  const reopened = await openEditor();
+  const restored = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.getParentWindow())?.getBounds());
+  for (const key of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(restored[key] - bounds[key]) <= 4, `${key}: ${restored[key]} / ${bounds[key]}`);
+  await reopened.input.press('Control+Enter');
+  await reopened.popup.getByRole('status').filter({ hasText: '日本語の TeX にコメントを保存しました' }).waitFor();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.getParentWindow())?.close());
+  assert.equal(await mainInput.inputValue(), '');
+}

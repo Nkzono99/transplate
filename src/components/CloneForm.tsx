@@ -1,0 +1,62 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowDown, RefreshCw } from 'lucide-react';
+import type { CloneRequest, DesktopAPI, GitHubRepositories } from '../shared/types';
+
+const loadingMessages = {
+  missing: 'GitHub CLI が見つかりません。URL を入力してクローンできます。',
+  'signed-out': '一覧を使うには、ターミナルで gh auth login を実行してください。',
+  error: 'GitHub の一覧を取得できませんでした。接続を確認するか、URL を入力してください。',
+};
+const visibleLimit = 100;
+
+export function CloneForm({ api, busy, url, onURLChange, onClone }: {
+  api: DesktopAPI; busy: boolean; url: string; onURLChange(url: string): void; onClone(request: CloneRequest): void;
+}) {
+  const [result, setResult] = useState<GitHubRepositories | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void api.githubRepositories().then(repositories => {
+      if (active) setResult(repositories);
+    }, () => {
+      if (active) setResult({ status: 'error' });
+    });
+    return () => { active = false; };
+  }, [api, attempt]);
+
+  const matches = useMemo(() => {
+    const text = query.trim().toLowerCase();
+    return result?.status === 'ready' ? result.repositories.filter(repo => repo.name.toLowerCase().includes(text)) : [];
+  }, [query, result]);
+  const request: CloneRequest | undefined = url.trim() ? { url: url.trim() } : selected ? { repository: selected } : undefined;
+
+  return <form className="clone-form" onSubmit={event => {
+    event.preventDefault();
+    if (request && !busy) onClone(request);
+  }}>
+    <p className="muted">paperops のリポジトリを選ぶか、URL を入力してください。</p>
+    <div className="clone-repo-picker">
+      <div className="clone-repo-heading">
+        <span>{result?.status === 'ready' ? `@${result.account} のリポジトリ` : 'GitHub のリポジトリ'}</span>
+        <button type="button" className="icon-button" aria-label="リポジトリ一覧を更新" title="一覧を更新" disabled={!result || busy} onClick={() => {
+          setSelected(''); setResult(null); setAttempt(value => value + 1);
+        }}><RefreshCw size={14} /></button>
+      </div>
+      {!result ? <p role="status" className="small muted">一覧を読み込み中…</p>
+        : result.status !== 'ready' ? <p role="status" className="small muted">{loadingMessages[result.status]}</p>
+        : result.repositories.length ? <>
+          <input type="search" aria-label="リポジトリを検索" placeholder="名前で絞り込む" value={query} disabled={busy} onChange={event => { setSelected(''); setQuery(event.target.value); }} />
+          {matches.length ? <select aria-label="リポジトリ一覧" size={Math.min(6, Math.max(2, matches.length))} value={selected} disabled={busy} onChange={event => {
+            setSelected(event.target.value); onURLChange('');
+          }}>{matches.slice(0, visibleLimit).map(repo => <option key={repo.name} value={repo.name}>{repo.name}{repo.visibility === 'private' ? ' · 非公開' : repo.visibility === 'internal' ? ' · 組織内' : ''}</option>)}</select>
+            : <p className="small muted">一致するリポジトリがありません。</p>}
+          {matches.length > visibleLimit && <p className="small muted">最初の {visibleLimit} 件を表示しています。名前で絞り込めます。</p>}
+        </> : <p className="small muted">このアカウントで選べるリポジトリはありません。</p>}
+    </div>
+    <label>リポジトリ URL<input autoFocus placeholder="https://github.com/owner/paper-name" value={url} disabled={busy} onChange={event => { setSelected(''); onURLChange(event.target.value); }} /></label>
+    <button className="button-dark full" type="submit" disabled={!request || busy}><ArrowDown size={15} />クローンして開く</button>
+  </form>;
+}

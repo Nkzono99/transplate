@@ -49,7 +49,7 @@ export const TexContent = memo(function TexContent({ raw, language: specifiedLan
   if (omitGraphics || groups.length === 1) return <TokenPieces pieces={pieces} language={language} omitGraphics={omitGraphics} />;
   const caption = Math.max(0, groups.findLastIndex(group => group.prose.some(piece => piece.kind !== 'text' || piece.value.trim())));
   return <>{groups.map((group, index) => <Fragment key={index}>
-    <span className={translated ? 'figure-prose sentence-translated-content' : 'figure-prose'}><TokenPieces
+    <span lang={translation?.language} className={translated ? 'figure-prose sentence-translated-content manuscript-prose' : 'figure-prose'}><TokenPieces
       pieces={target ? target.length === groups.length ? target[index].prose : index === caption ? translated!.filter(piece => piece.kind !== 'graphic') : [] : group.prose}
       language={translation?.language ?? language} omitGraphics /></span>
     {group.graphic && <Figure path={group.graphic.value} options={group.graphic.options} language={language} />}
