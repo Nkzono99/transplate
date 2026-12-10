@@ -9,9 +9,11 @@ test('figure loads share in-flight work and evict least recently used data to st
   const load = async () => { reads++; return asset('a'); };
   await Promise.all([cache.get('a', load), cache.get('a', load)]);
   assert.equal(reads, 1);
+  assert.equal(cache.peek('a')?.file, 'a');
   await cache.get('b', async () => asset('b'));
   await cache.get('a', load); // keep a, evict b
   await cache.get('c', async () => asset('c'));
+  assert.equal(cache.peek('b'), undefined);
   let reloaded = false;
   await cache.get('b', async () => { reloaded = true; return asset('b'); });
   assert.ok(reloaded);

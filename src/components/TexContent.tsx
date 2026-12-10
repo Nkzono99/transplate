@@ -1,5 +1,5 @@
 import { Fragment, memo, useMemo } from 'react';
-import { texTokens } from '../shared/tex';
+import { texTokens, type TexToken } from '../shared/tex';
 import { mathRenderer } from '../shared/math-render';
 import type { Language } from '../shared/types';
 import { useTypesetting } from './PreviewContext';
@@ -11,16 +11,41 @@ const MathPiece = memo(function MathPiece({ value, display }: { value: string; d
   return <span className={display ? 'display-math' : 'inline-math'} dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
-export const TexContent = memo(function TexContent({ raw, language: specifiedLanguage }: { raw: string; language?: Language }) {
+function TokenPieces({ pieces, language, omitGraphics = false }: { pieces: TexToken[]; language: Language; omitGraphics?: boolean }) {
+  return <>{pieces.map((piece, index) => {
+    if (piece.kind === 'text') return <Fragment key={index}>{piece.value}</Fragment>;
+    if (piece.kind === 'graphic') return omitGraphics ? null : <Figure key={index} path={piece.value} options={piece.options} language={language} />;
+    if (piece.kind === 'sup') return <sup key={index}><TexContent raw={piece.value} language={language} omitGraphics={omitGraphics} /></sup>;
+    if (piece.kind === 'sub') return <sub key={index}><TexContent raw={piece.value} language={language} omitGraphics={omitGraphics} /></sub>;
+    return <MathPiece key={index} value={piece.value} display={!!piece.display} />;
+  })}</>;
+}
+function graphicGroups(pieces: TexToken[]) {
+  const groups: { prose: TexToken[]; graphic?: Extract<TexToken, { kind: 'graphic' }> }[] = [];
+  let prose: TexToken[] = [];
+  for (const piece of pieces) {
+    if (piece.kind === 'graphic') { groups.push({ prose, graphic: piece }); prose = []; }
+    else prose.push(piece);
+  }
+  groups.push({ prose }); return groups;
+}
+
+export const TexContent = memo(function TexContent({ raw, language: specifiedLanguage, omitGraphics = false, translation }: {
+  raw: string; language?: Language; omitGraphics?: boolean; translation?: { raw: string; language: Language };
+}) {
   const { documents, language: currentLanguage } = useTypesetting();
   const language = specifiedLanguage ?? currentLanguage;
   const context = documents[language];
   const pieces = useMemo(() => texTokens(raw, context), [raw, context]);
-  return <>{pieces.map((piece, index) => {
-    if (piece.kind === 'text') return <Fragment key={index}>{piece.value}</Fragment>;
-    if (piece.kind === 'graphic') return <Figure key={index} path={piece.value} options={piece.options} language={language} />;
-    if (piece.kind === 'sup') return <sup key={index}><TexContent raw={piece.value} language={language} /></sup>;
-    if (piece.kind === 'sub') return <sub key={index}><TexContent raw={piece.value} language={language} /></sub>;
-    return <MathPiece key={index} value={piece.value} display={!!piece.display} />;
-  })}</>;
+  const groups = useMemo(() => graphicGroups(pieces), [pieces]);
+  const translated = useMemo(() => translation && groups.length > 1 ? texTokens(translation.raw, documents[translation.language]) : undefined, [translation?.raw, translation?.language, documents, groups]);
+  const target = useMemo(() => translated && graphicGroups(translated), [translated]);
+  if (omitGraphics || groups.length === 1) return <TokenPieces pieces={pieces} language={language} omitGraphics={omitGraphics} />;
+  const caption = Math.max(0, groups.findLastIndex(group => group.prose.some(piece => piece.kind !== 'text' || piece.value.trim())));
+  return <>{groups.map((group, index) => <Fragment key={index}>
+    <span className={translated ? 'figure-prose sentence-translated-content' : 'figure-prose'}><TokenPieces
+      pieces={target ? target.length === groups.length ? target[index].prose : index === caption ? translated!.filter(piece => piece.kind !== 'graphic') : [] : group.prose}
+      language={translation?.language ?? language} omitGraphics /></span>
+    {group.graphic && <Figure path={group.graphic.value} options={group.graphic.options} language={language} />}
+  </Fragment>)}</>;
 });

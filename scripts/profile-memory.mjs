@@ -51,13 +51,19 @@ async function sample(stage) {
   const processes = await app.evaluate(({ app }) => app.getAppMetrics().map(({ type, memory }) => ({ type, privateMiB: (memory.privateBytes ?? 0) / 1024, workingSetMiB: memory.workingSetSize / 1024 })));
   const surfaces = await window.evaluate(() => {
     const canvases = [...document.querySelectorAll('canvas')];
-    return { canvasCount: canvases.filter(canvas => canvas.width > 0 && canvas.height > 0).length, canvasMiB: canvases.reduce((bytes, canvas) => bytes + canvas.width * canvas.height * 4, 0) / 1024 ** 2, textSpans: document.querySelectorAll('.textLayer span').length, pdfPages: document.querySelectorAll('.pdf-page').length, figures: document.querySelectorAll('.embedded-figure').length };
+    return { canvasCount: canvases.filter(canvas => canvas.width > 0 && canvas.height > 0).length, canvasMiB: canvases.reduce((bytes, canvas) => bytes + canvas.width * canvas.height * 4, 0) / 1024 ** 2, retainedCanvasMiB: [...window.benchmarkCanvases].reduce((bytes, canvas) => bytes + canvas.width * canvas.height * 4, 0) / 1024 ** 2, textSpans: document.querySelectorAll('.textLayer span').length, pdfPages: document.querySelectorAll('.pdf-page').length, figures: document.querySelectorAll('.embedded-figure').length };
   });
   const result = { stage, privateMiB: processes.reduce((sum, item) => sum + item.privateMiB, 0), workingSetMiB: processes.reduce((sum, item) => sum + item.workingSetMiB, 0), workers: window.workers().length, processes, ...surfaces };
   samples.push(result); console.log(JSON.stringify(result));
 }
 try {
   window = await app.firstWindow(); window.setDefaultTimeout(20000);
+  await window.evaluate(() => {
+    // Include detached cached surfaces; DOM-only counts would miss their pixels.
+    window.benchmarkCanvases = new Set(document.querySelectorAll('canvas'));
+    const createElement = document.createElement;
+    document.createElement = function(...args) { const element = Reflect.apply(createElement, this, args); if (element instanceof HTMLCanvasElement) window.benchmarkCanvases.add(element); return element; };
+  });
   await window.setViewportSize({ width: 1480, height: 900 });
   window.on('pageerror', error => errors.push(error.message));
   await window.locator('.welcome').waitFor(); await sample('welcome');
@@ -151,6 +157,7 @@ try {
     if (receivedBytes > attachmentMiB * 1024 ** 2 / 2) throw new Error('Unneeded PDF attachment was fetched');
   }
   if (process.argv.includes('--assert-bounds')) {
+    for (const row of samples) if (row.retainedCanvasMiB > 72) throw new Error(`Unbounded decoded surfaces: ${JSON.stringify(row)}`);
     for (const row of samples.filter(row => row.stage.startsWith('pdf-'))) {
       if (row.canvasCount > 6 || row.canvasMiB > 48 || row.workers > 1) throw new Error(`Unbounded PDF resources: ${JSON.stringify(row)}`);
     }

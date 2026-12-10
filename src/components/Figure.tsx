@@ -1,73 +1,112 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FigureAsset, Language } from '../shared/types';
 import { usePreview } from './PreviewContext';
 import { loadPdf } from './pdf-runtime';
 import { useNearViewport } from './use-near-viewport';
+import { canvasSurface, imageSurface, type FigureSurface } from './figure-surface';
 
-function PdfFigure({ data, pageNumber, label, onRatio }: { data: Uint8Array; pageNumber: number; label: string; onRatio: (ratio: number) => void }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
+/** Cached surfaces are transferred, never shared between two visible DOM hosts. */
+function FigureView({ asset, pageNumber, label, cacheKey, ratio, onRatio }: {
+  asset: FigureAsset; pageNumber: number; label: string; cacheKey: string; ratio: number; onRatio: (ratio: number) => void;
+}) {
+  const { surfaces } = usePreview();
   const host = useRef<HTMLSpanElement>(null);
-  const [width, setWidth] = useState(0);
-  const [document, setDocument] = useState<import('pdfjs-dist').PDFDocumentProxy | null>(null);
-  const [error, setError] = useState('');
+  const current = useRef<FigureSurface | undefined>(undefined);
+  const [width, setWidth] = useState(0), [ready, setReady] = useState(false), [error, setError] = useState('');
+  useLayoutEffect(() => {
+    const target = host.current!;
+    const cached = surfaces.take(cacheKey);
+    current.current = cached;
+    setReady(!!cached); setError('');
+    if (cached) { target.replaceChildren(cached.element); onRatio(cached.ratio); }
+    const observer = new ResizeObserver(entries => {
+      const width = Math.round(entries[0].contentRect.width);
+      if (width > 0) setWidth(width);
+    });
+    observer.observe(target);
+    return () => {
+      observer.disconnect();
+      const surface = current.current; current.current = undefined;
+      if (surface) { surface.element.remove(); surfaces.put(cacheKey, surface); }
+    };
+  }, [surfaces, cacheKey, onRatio]);
   useEffect(() => {
-    const observer = new ResizeObserver(entries => { if (entries[0].contentRect.width) setWidth(Math.round(entries[0].contentRect.width)); });
-    observer.observe(host.current!); return () => observer.disconnect();
-  }, []);
-  useEffect(() => {
-    let disposed = false;
-    const task = loadPdf(data);
-    task.promise.then(document => { if (!disposed) setDocument(document); }, error => { if (!disposed) setError(error.message); });
-    return () => { disposed = true; void task.destroy().catch(() => {}); };
-  }, [data]);
-  useEffect(() => {
-    if (!document || !width) return;
-    let disposed = false;
+    if (!width) return;
+    const pixelRatio = Math.min(devicePixelRatio, 2);
+    const cached = current.current;
+    if (cached && asset.mime !== 'application/pdf') {
+      cached.bytes = Math.max(cached.bytes, Math.ceil(width * pixelRatio) * Math.ceil(width * pixelRatio / cached.ratio) * 4);
+      return;
+    }
+    if (cached?.width === width && cached.pixelRatio === pixelRatio) return;
+    let disposed = false, committed = false;
+    function commit(surface: FigureSurface) {
+      if (disposed || !host.current) { surface.dispose(); return; }
+      const previous = current.current;
+      host.current.replaceChildren(surface.element); current.current = surface; committed = true;
+      previous?.dispose(); onRatio(surface.ratio); setReady(true); setError('');
+    }
+    if (asset.mime !== 'application/pdf') {
+      const url = URL.createObjectURL(new Blob([new Uint8Array(asset.data.buffer as ArrayBuffer, asset.data.byteOffset, asset.data.byteLength)], { type: asset.mime }));
+      const image = new Image(); image.alt = label; image.draggable = false;
+      const dispose = () => { image.onload = image.onerror = null; image.removeAttribute('src'); URL.revokeObjectURL(url); };
+      image.onload = () => {
+        image.onload = image.onerror = null;
+        const ratio = image.naturalWidth / image.naturalHeight;
+        commit(imageSurface(image, url, Math.max(image.naturalWidth * image.naturalHeight, Math.ceil(width * pixelRatio) * Math.ceil(width * pixelRatio / ratio)) * 4));
+      };
+      image.onerror = () => { if (!disposed) setError('図を表示できませんでした。'); };
+      image.src = url;
+      return () => { disposed = true; if (!committed) dispose(); };
+    }
+    const task = loadPdf(asset.data);
+    const canvas = document.createElement('canvas'); canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', label);
     let render: import('pdfjs-dist').RenderTask | undefined;
     let page: import('pdfjs-dist').PDFPageProxy | undefined;
-    const surface = canvas.current!;
-    document.getPage(Math.min(pageNumber, document.numPages)).then(async loaded => {
-      if (disposed) return;
-      page = loaded;
-      const original = page.getViewport({ scale: 1 }); onRatio(original.width / original.height);
-      const viewport = page.getViewport({ scale: width / original.width });
-      const ratio = Math.min(devicePixelRatio, 2);
-      surface.width = Math.ceil(viewport.width * ratio); surface.height = Math.ceil(viewport.height * ratio);
-      render = page.render({ canvas: surface, canvasContext: surface.getContext('2d')!, viewport, transform: [ratio, 0, 0, ratio, 0, 0] });
-      await render.promise;
-    }).catch(error => { if (!disposed && error.name !== 'RenderingCancelledException' && error.name !== 'AbortError') setError(error.message); });
-    return () => {
-      disposed = true; render?.cancel();
-      surface.width = 0; surface.height = 0;
-      void (render?.promise ?? Promise.resolve()).catch(() => {}).finally(() => page?.cleanup());
-    };
-  }, [document, pageNumber, width, onRatio]);
-  return <span ref={host} className="pdf-figure">{error ? <span className="figure-error">{error}</span> : <canvas width={0} height={0} ref={canvas} role="img" aria-label={label} />}</span>;
+    void (async () => {
+      try {
+        const document = await task.promise;
+        if (disposed) return;
+        page = await document.getPage(Math.min(pageNumber, document.numPages));
+        if (disposed) return;
+        const original = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: width / original.width });
+        canvas.width = Math.ceil(viewport.width * pixelRatio); canvas.height = Math.ceil(viewport.height * pixelRatio);
+        render = page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport, transform: [pixelRatio, 0, 0, pixelRatio, 0, 0] });
+        await render.promise;
+        commit(canvasSurface(canvas, original.width / original.height, width, pixelRatio));
+      } catch (error) {
+        if (!disposed && !['RenderingCancelledException', 'AbortException', 'AbortError'].includes((error as Error).name)) setError((error as Error).message);
+      } finally {
+        if (!committed) { canvas.width = 0; canvas.height = 0; }
+        page?.cleanup(); await task.destroy().catch(() => {});
+      }
+    })();
+    return () => { disposed = true; render?.cancel(); void task.destroy().catch(() => {}); };
+  }, [asset, pageNumber, label, cacheKey, width, onRatio]);
+  return <span className={asset.mime === 'application/pdf' ? 'pdf-figure' : 'image-figure'}><span ref={host} className="figure-surface" style={{ aspectRatio: ready ? undefined : ratio }} />{error && <span className="figure-error">{error}</span>}</span>;
 }
 
 export const Figure = memo(function Figure({ path, options, language }: { path: string; options: string; language: Language }) {
   const { project, assets } = usePreview();
-  const { host, near } = useNearViewport<HTMLSpanElement>();
-  const [asset, setAsset] = useState<FigureAsset | null>(null);
-  const [url, setURL] = useState('');
-  const [error, setError] = useState('');
+  const { host, near } = useNearViewport<HTMLSpanElement>('900px');
+  const [loaded, setLoaded] = useState<{ owner: typeof assets; key: string; asset?: FigureAsset; error?: string } | null>(null);
   const [ratio, setRatio] = useState(4 / 3);
   const relativeWidth = /\bwidth\s*=\s*([\d.]+)?\\(?:textwidth|linewidth|columnwidth)/.exec(options);
   const fraction = relativeWidth ? Number(relativeWidth[1] || 1) : 1;
   const pageNumber = Math.max(1, Number(/\bpage\s*=\s*(\d+)/.exec(options)?.[1] ?? 1));
+  const key = `${language}:${path}`;
+  const result = loaded?.owner === assets && loaded.key === key ? loaded : undefined;
+  const asset = near ? result?.asset ?? assets.peek(key) : undefined;
   useEffect(() => {
-    let canceled = false, objectURL = '';
-    setAsset(null); setURL(''); setError('');
-    if (!near || !project || !window.transplate) return;
-    const key = `${language}:${path}`;
-    assets.get(key, () => window.transplate!.figure({ root: project.root, language, path })).then(value => {
-      if (canceled) return;
-      setAsset(value);
-      if (value.mime !== 'application/pdf') { objectURL = URL.createObjectURL(new Blob([new Uint8Array(value.data.buffer as ArrayBuffer, value.data.byteOffset, value.data.byteLength)], { type: value.mime })); setURL(objectURL); }
-    }).catch(error => { if (!canceled) setError(error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')); });
-    return () => { canceled = true; if (objectURL) URL.revokeObjectURL(objectURL); };
-  }, [near, project?.root, language, path, assets]);
+    let canceled = false;
+    if (!near || !project || !window.transplate) { setLoaded(null); return; }
+    assets.get(key, () => window.transplate!.figure({ root: project.root, language, path })).then(asset => {
+      if (!canceled) setLoaded({ owner: assets, key, asset });
+    }).catch(error => { if (!canceled) setLoaded({ owner: assets, key, error: error.message.replace(/^Error invoking remote method '[^']+': Error: /, '') }); });
+    return () => { canceled = true; };
+  }, [near, project?.root, language, path, key, assets]);
   return <span ref={host} className="embedded-figure" data-figure={path} style={{ width: `${Math.min(1, Math.max(.1, fraction)) * 100}%` }}>
-    {error ? <span className="figure-error">{error}</span> : !asset ? <span className="figure-loading" style={{ aspectRatio: ratio }}>図を読み込んでいます…</span> : asset.mime === 'application/pdf' ? <PdfFigure data={asset.data} pageNumber={pageNumber} label={path} onRatio={setRatio} /> : <img src={url} alt={path} draggable={false} onLoad={event => { const image = event.currentTarget; setRatio(image.naturalWidth / image.naturalHeight); }} />}
+    {result?.error ? <span className="figure-error">{result.error}</span> : !asset ? <span className="figure-loading" style={{ aspectRatio: ratio }}>図を読み込んでいます…</span> : <FigureView key={`${asset.mime}:${key}:${pageNumber}`} asset={asset} pageNumber={pageNumber} label={path} cacheKey={`${asset.mime}:${key}:${pageNumber}`} ratio={ratio} onRatio={setRatio} />}
   </span>;
 });

@@ -27,7 +27,10 @@ y$ and \ensuremath{\alpha^2} are rendered.
 \caption{A sample boundary response $x^2$.}
 \end{figure}
 
+\begin{figure}[ht]
 \includegraphics[width=0.4\linewidth]{preview-image.svg}
+\caption{A raster preview caption.}
+\end{figure}
 
 \subsection{Nested preview}
 Nested section text.
@@ -39,7 +42,7 @@ Unnumbered section text.
 \section{Appendix preview}
 Appendix section text.
 `;
-const previewTarget = previewSource.replace('The deliberately long original sentence occupies several lines of the paragraph so that a shorter translation should preserve the entire original footprint and every following character should keep its original position.', 'Short.');
+const previewTarget = previewSource.replace('The deliberately long original sentence occupies several lines of the paragraph so that a shorter translation should preserve the entire original footprint and every following character should keep its original position.', 'Short.').replace('A sample boundary response $x^2$.', 'Translated boundary caption $y^2$.').replace('A raster preview caption.', 'Translated raster caption.');
 await writeFile(path.join(root, 'manuscript/sections/preview-checks.tex'), previewSource);
 await writeFile(path.join(root, 'manuscript/en/sections/preview-checks.tex'), previewTarget);
 for (const language of ['ja','en']) {
@@ -293,11 +296,51 @@ try {
   assert.match(await units.innerText(), /µ A\/m/);
   assert.equal(await window.locator('.katex-error').count(), 0);
   assert.ok(!(await window.locator('.outline').innerText()).includes('labelsec:'));
+  const figureHost = window.locator('.paper .embedded-figure[data-figure="preview"]');
+  const rasterHost = window.locator('.paper .embedded-figure[data-figure="preview-image.svg"]');
+  await figureHost.scrollIntoViewIfNeeded();
   await window.locator('.embedded-figure[data-figure="preview"] canvas').waitFor();
   await window.locator('.embedded-figure img').waitFor();
   await window.waitForFunction(() => [...document.querySelectorAll('.embedded-figure img')].every(img => img.complete && img.naturalWidth > 0));
   assert.ok(await window.locator('.embedded-figure canvas').evaluate(canvas => canvas.width > 0 && canvas.height > 0));
   assert.equal(await window.locator('.figure-error').count(), 0);
+  await window.waitForFunction(() => document.querySelector('.paper .embedded-figure canvas')?.width > 0);
+  await window.evaluate(() => {
+    const canvas = document.querySelector('.paper .embedded-figure canvas'), image = document.querySelector('.paper .embedded-figure img');
+    window.figureProbe = { canvas, image, changes: 0 };
+    const observer = new MutationObserver(records => { window.figureProbe.changes += records.length; });
+    observer.observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
+    observer.observe(image, { attributes: true, attributeFilter: ['src'] });
+    window.figureProbe.observer = observer;
+  });
+  const figureParagraph = window.locator('.paper [data-paragraph]').filter({ has: window.locator('.embedded-figure[data-figure="preview"]') });
+  await figureParagraph.locator('.figure-prose').filter({ hasText: 'A sample boundary response' }).click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => document.querySelector('.paper')?.textContent.includes('Translated boundary caption'));
+  assert.equal(await figureParagraph.locator('canvas').count(), 1, 'Caption flip duplicated the figure');
+  assert.equal(await window.locator('.translation-card .embedded-figure').count(), 0);
+  assert.ok(await figureHost.locator('canvas').evaluate(canvas => canvas === window.figureProbe.canvas));
+  await figureParagraph.locator('.figure-prose').filter({ hasText: 'Translated boundary caption' }).click({ modifiers: ['Shift'] });
+  const rasterParagraph = window.locator('.paper [data-paragraph]').filter({ has: window.locator('.embedded-figure[data-figure="preview-image.svg"]') });
+  await rasterParagraph.locator('.figure-prose').filter({ hasText: 'A raster preview caption' }).click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => document.querySelector('.paper')?.textContent.includes('Translated raster caption'));
+  assert.ok(await rasterHost.locator('img').evaluate(image => image === window.figureProbe.image));
+  await rasterParagraph.locator('.figure-prose').filter({ hasText: 'Translated raster caption' }).click({ modifiers: ['Shift'] });
+  await window.locator('.paper').evaluate(paper => {
+    const distance = document.createElement('div'); distance.dataset.figureTestDistance = 'true'; distance.style.height = '4000px'; paper.prepend(distance);
+  });
+  for (let pass = 0; pass < 2; pass++) {
+    await window.locator('.document-scroll').evaluate(area => { area.scrollTop = 0; });
+    await window.waitForFunction(() => !window.figureProbe.canvas.isConnected && !window.figureProbe.image.isConnected);
+    await figureHost.scrollIntoViewIfNeeded();
+    await window.waitForFunction(() => window.figureProbe.canvas.isConnected && window.figureProbe.image.isConnected);
+    assert.ok(await figureHost.locator('canvas').evaluate(canvas => canvas === window.figureProbe.canvas && canvas.width > 0));
+    assert.ok(await rasterHost.locator('img').evaluate(image => image === window.figureProbe.image && image.complete && image.naturalWidth > 0));
+  }
+  assert.equal(await window.evaluate(() => window.figureProbe.changes), 0, 'Reusing a figure must retain its pixels and source');
+  await window.evaluate(() => window.figureProbe.observer.disconnect());
+  await window.locator('[data-figure-test-distance]').evaluate(element => element.remove());
+  await layout.locator('[data-sentence="1"]').click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => [...document.querySelectorAll('.sentence-flipped')].some(e => e.getAttribute('data-layout') === 'preserved'));
   assert.equal(await window.locator('.document-area .document-toolbar,.document-area .reading-bar').count(), 0);
   // Offscreen containment must preserve the original paragraph geometry and controls.
   const originalScroll = await window.locator('.document-scroll').evaluate(el => el.scrollTop);
