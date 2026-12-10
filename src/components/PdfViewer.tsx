@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { TextLayer, type PDFDocumentProxy, type PDFPageProxy, type RenderTask } from 'pdfjs-dist';
 import { loadPdf } from './pdf-runtime';
@@ -10,9 +10,14 @@ import './pdf-text-layer.css';
 
 type Comment = (request: SelectionRequest, point: { x: number; y: number }) => void;
 type Select = (request: SelectionRequest) => Promise<SelectionResult | undefined>;
-interface Flip { key: string; targetLanguage: Language; sentences: SentenceMatch[]; boxes: TextBox[] }
+interface Flip { key: string; paragraphId: string; page: number; targetLanguage: Language; sentences: SentenceMatch[]; boxes: TextBox[] }
+const noFlips: Flip[] = [];
 
-const Page = memo(function Page({ document, number, scale, initialSize, language, resetKey, clickToFlip, commentOnClick, onComment, onSelect }: { document: PDFDocumentProxy; number: number; scale: number; initialSize: { width: number; height: number }; language: Language; resetKey: number; clickToFlip: boolean; commentOnClick: boolean; onComment: Comment; onSelect: Select }) {
+const Page = memo(function Page({ document, number, scale, initialSize, language, resetKey, clickToFlip, commentOnClick, onComment, onSelect, flips, toggleFlip, restoreFlip }: {
+  document: PDFDocumentProxy; number: number; scale: number; initialSize: { width: number; height: number }; language: Language;
+  resetKey: number; clickToFlip: boolean; commentOnClick: boolean; onComment: Comment; onSelect: Select;
+  flips: Flip[]; toggleFlip: (entry: Flip) => void; restoreFlip: (key: string) => void;
+}) {
   const { host, near: visible } = useNearViewport<HTMLDivElement>('700px');
   const canvas = useRef<HTMLCanvasElement>(null);
   const layer = useRef<HTMLDivElement>(null);
@@ -20,9 +25,8 @@ const Page = memo(function Page({ document, number, scale, initialSize, language
   const [dimensions, setDimensions] = useState(initialSize);
   const size = { width: dimensions.width * scale, height: dimensions.height * scale };
   const [error, setError] = useState('');
-  const [flips, setFlips] = useState<Flip[]>([]);
   const requestVersion = useRef(0);
-  useEffect(() => { requestVersion.current++; setFlips([]); }, [resetKey]);
+  useEffect(() => { requestVersion.current++; }, [resetKey]);
   useEffect(() => {
     if (!visible) return;
     let disposed = false; let task: RenderTask | undefined; let text: TextLayer | undefined; let loadedPage: PDFPageProxy | undefined;
@@ -68,8 +72,8 @@ const Page = memo(function Page({ document, number, scale, initialSize, language
     const version = ++requestVersion.current;
     const result = await onSelect({ language, quote: picked.quote, page: number, x: picked.boxes[0].x, y: picked.boxes[0].y, interaction: flipping ? 'flip' : undefined });
     if (!flipping || version !== requestVersion.current || !result?.target || !result.sentences.length) return;
-    const key = `${result.source.id}:${result.sentences.flatMap(match => match.sourceIndices).join(',')}`;
-    setFlips(previous => previous.some(f => f.key === key) ? previous.filter(f => f.key !== key) : [...previous, { key, targetLanguage: result.target!.language, sentences: result.sentences, boxes: picked.boxes }]);
+    const key = `${number}:${result.source.id}:${result.sentences.flatMap(match => match.sourceIndices).join(',')}`;
+    toggleFlip({ key, paragraphId: result.source.id, page: number, targetLanguage: result.target.language, sentences: result.sentences, boxes: picked.boxes });
   }
 
   return <div ref={host} className="pdf-page" data-page={number} style={size}
@@ -79,7 +83,7 @@ const Page = memo(function Page({ document, number, scale, initialSize, language
       const first = entry.boxes[0];
       const width = Math.min(Math.max(330, first.width * scale), size.width - 32);
       const left = Math.min(Math.max(16, first.x * scale - 10), size.width - width - 16);
-      const restore = () => { requestVersion.current++; shifted.current = false; setFlips(previous => previous.filter(f => f.key !== entry.key)); window.getSelection()?.removeAllRanges(); };
+      const restore = () => { requestVersion.current++; shifted.current = false; restoreFlip(entry.key); window.getSelection()?.removeAllRanges(); };
       return <div key={entry.key} className="pdf-sentence-flip-group">
         {entry.boxes.map((box, i) => <div key={i} className="pdf-sentence-mark" style={{ left: box.x * scale, top: box.y * scale, width: box.width * scale, height: box.height * scale }} />)}
         <div className="pdf-sentence-flip" data-flipped="true" style={{ left, top: Math.max(4, Math.min(first.y * scale - 10, size.height - 230)), width }}
@@ -98,6 +102,20 @@ const Page = memo(function Page({ document, number, scale, initialSize, language
 export const PdfViewer = memo(function PdfViewer({ data, language, scale, resetKey, clickToFlip, commentOnClick, onComment, onSelect, onError }: { data: PdfSource; language: Language; scale: number; resetKey: number; clickToFlip: boolean; commentOnClick: boolean; onComment: Comment; onSelect: Select; onError: (error: string) => void }) {
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null);
   const [initialSize, setInitialSize] = useState({ width: 595, height: 842 });
+  const [flips, setFlips] = useState<Flip[]>([]);
+  useEffect(() => { setFlips([]); }, [resetKey, data]);
+  const toggleFlip = useCallback((entry: Flip) => {
+    setFlips(previous => {
+      const sameParagraph = previous.filter(current => current.paragraphId === entry.paragraphId);
+      return sameParagraph.some(current => current.key === entry.key) ? sameParagraph.filter(current => current.key !== entry.key) : [...sameParagraph, entry];
+    });
+  }, []);
+  const restoreFlip = useCallback((key: string) => setFlips(previous => previous.filter(entry => entry.key !== key)), []);
+  const pageFlips = useMemo(() => {
+    const pages = new Map<number, Flip[]>();
+    for (const entry of flips) { const entries = pages.get(entry.page) ?? []; entries.push(entry); pages.set(entry.page, entries); }
+    return pages;
+  }, [flips]);
   useEffect(() => {
     setDocument(null);
     let disposed = false;
@@ -111,5 +129,5 @@ export const PdfViewer = memo(function PdfViewer({ data, language, scale, resetK
     return () => { disposed = true; void task.destroy().catch(() => {}); };
   }, [data]);
   if (!document) return <div className="loading">PDF を読み込んでいます…</div>;
-  return <div className="pdf-stack">{Array.from({ length: document.numPages }, (_, i) => <Page key={i} document={document} number={i + 1} initialSize={initialSize} language={language} scale={scale} resetKey={resetKey} clickToFlip={clickToFlip} commentOnClick={commentOnClick} onComment={onComment} onSelect={onSelect} />)}</div>;
+  return <div className="pdf-stack">{Array.from({ length: document.numPages }, (_, i) => <Page key={i} document={document} number={i + 1} initialSize={initialSize} language={language} scale={scale} resetKey={resetKey} clickToFlip={clickToFlip} commentOnClick={commentOnClick} onComment={onComment} onSelect={onSelect} flips={pageFlips.get(i + 1) ?? noFlips} toggleFlip={toggleFlip} restoreFlip={restoreFlip} />)}</div>;
 });

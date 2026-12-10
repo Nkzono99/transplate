@@ -202,7 +202,7 @@ export function App() {
             matches = matches.filter(current => !current.sourceIndices.some(i => match.sourceIndices.includes(i)));
             if (!exists) matches = [...matches, match];
           }
-          return { ...previous, [result.source.id]: { hash: result.source.hash, targetHash: target.hash, targetId: target.id, matches } };
+          return { [result.source.id]: { hash: result.source.hash, targetHash: target.hash, targetId: target.id, matches } };
         });
       }
       if (request.interaction === 'flip') window.getSelection()?.removeAllRanges();

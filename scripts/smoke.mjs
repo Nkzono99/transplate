@@ -68,6 +68,14 @@ const lines = [
   'the reference solution in a smaller domain.',
 ];
 lines.forEach((text, i) => page.drawText(text, { x: 50, y: 675 - i * 20, size: 12, font }));
+page.drawText('Introduction', { x: 50, y: 535, size: 16, font });
+page.drawText('Particle simulations use fine grids to resolve small structures.', { x: 50, y: 500, size: 12, font });
+page.drawText('However, electric fields that affect particle motion also extend beyond the computational domain.', { x: 50, y: 480, size: 12, font });
+const continuation = pdf.addPage([595, 842]);
+continuation.drawText('Conditions imposed at the domain boundary can therefore affect the results.', { x: 50, y: 770, size: 12, font });
+continuation.drawText('Enlarging the domain reduces boundary effects but increases the computational cost.', { x: 50, y: 675, size: 12, font });
+continuation.drawText('We ask whether incorporating the external response into the boundary conditions', { x: 50, y: 655, size: 12, font });
+continuation.drawText('can provide the required accuracy in a smaller domain.', { x: 50, y: 635, size: 12, font });
 await writeFile(path.join(root, 'build/en/main.pdf'), await pdf.save());
 const git = args => execFileSync('git', args, { cwd: root, windowsHide: true, encoding: 'utf8' });
 git(['init']); git(['config', 'user.name', 'Desktop test']); git(['config', 'user.email', 'desktop@example.invalid']);
@@ -122,11 +130,19 @@ try {
   await sentence(0).click({ modifiers: ['Shift'] });
   await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-flipped') === 'false');
   assert.match(await sentence(0).innerText(), /本研究では/);
-  // Independent flips can coexist, and Escape restores all sentences.
+  // Several sentences can flip within one paragraph; switching paragraphs restores the old one.
   await sentence(0).click({ modifiers: ['Shift'] });
   await window.locator('.sentence-flipped').waitFor();
   await sentence(1).click({ modifiers: ['Shift'] });
   await window.waitForFunction(() => document.querySelectorAll('.sentence-flipped').length === 2);
+  const nextParagraph = window.locator('[data-paragraph]').nth(1);
+  await nextParagraph.locator('[data-sentence="0"]').click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => document.querySelectorAll('.sentence-flipped').length === 1 && document.querySelectorAll('[data-paragraph]')[1].querySelectorAll('.sentence-flipped').length === 1);
+  assert.equal(await window.locator('[data-paragraph]').first().locator('.sentence-flipped').count(), 0);
+  await sentence(0).click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => document.querySelectorAll('.sentence-flipped').length === 1 && document.querySelector('[data-paragraph]').querySelectorAll('.sentence-flipped').length === 1);
+  assert.equal(await nextParagraph.locator('.sentence-flipped').count(), 0);
+  assert.match(await sentence(1).innerText(), /計算領域/);
   await window.keyboard.press('Escape');
   assert.equal(await window.locator('.sentence-flipped').count(), 0);
   await sentence(0).click();
@@ -213,9 +229,25 @@ try {
   assert.match(await window.locator('.pdf-flip-text').innerText(), /^計算領域を広げる/);
   assert.ok(!(await window.locator('.pdf-flip-text').innerText()).includes('後者を使うと'));
   assert.ok(await window.locator('.pdf-sentence-mark').count() >= 2);
+  // PDF flips follow the source paragraph, including paragraphs continued on the next page.
+  const introSentence = window.locator('.pdf-page[data-page="1"] .textLayer span').filter({ hasText: 'Particle simulations use fine grids' });
+  await introSentence.click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => document.querySelectorAll('.pdf-sentence-flip').length === 1 && document.querySelector('.pdf-flip-text')?.textContent.startsWith('粒子シミュレーション'));
+  const secondPage = window.locator('.pdf-page[data-page="2"]');
+  await secondPage.scrollIntoViewIfNeeded();
+  await secondPage.locator('.textLayer span').filter({ hasText: 'Conditions imposed at the domain boundary' }).click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => document.querySelectorAll('.pdf-sentence-flip').length === 2);
+  assert.equal(await window.locator('.pdf-page[data-page="1"] .pdf-sentence-flip').count(), 1);
+  await secondPage.locator('.textLayer span').filter({ hasText: 'Enlarging the domain reduces boundary effects' }).click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => document.querySelectorAll('.pdf-sentence-flip').length === 1 && document.querySelector('.pdf-flip-text')?.textContent.startsWith('領域を十分に'));
+  assert.equal(await window.locator('.pdf-page[data-page="1"] .pdf-sentence-flip').count(), 0);
+  await introSentence.click({ modifiers: ['Shift'] });
+  await window.waitForFunction(() => document.querySelectorAll('.pdf-sentence-flip').length === 1 && document.querySelector('.pdf-flip-text')?.textContent.startsWith('粒子シミュレーション'));
+  assert.equal(await secondPage.locator('.pdf-sentence-flip').count(), 0, 'Returning to a paragraph must not resurrect its old sentence flips');
   await window.keyboard.press('Escape');
   await window.waitForFunction(() => !document.querySelector('.pdf-sentence-flip'));
   assert.equal(await window.locator('.pdf-sentence-flip').count(), 0);
+  await text.scrollIntoViewIfNeeded();
   const box = await text.boundingBox(); assert.ok(box);
   await window.keyboard.down('Shift');
   await window.mouse.move(box.x + 1, box.y + box.height / 2);
