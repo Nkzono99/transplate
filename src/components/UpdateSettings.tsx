@@ -11,11 +11,12 @@ const labels: Record<UpdateState['phase'], string> = {
   available: '新しいバージョンがあります', downloading: 'バックグラウンドでダウンロード中…',
   downloaded: '更新の準備ができました', error: '更新を完了できませんでした',
 };
-export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSelect, onFocusCommentChange, interaction, onInteractionChange, fonts, onFontChange }: {
+export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSelect, onFocusCommentChange, interaction, onInteractionChange, fonts, onFontChange, readingMode, onReadingModeChange }: {
   state: UpdateState | null; close: () => void; prepare: () => void; busy: boolean;
   focusCommentOnSelect: boolean; onFocusCommentChange: (enabled: boolean) => void;
   interaction: InteractionSettings; onInteractionChange: (value: InteractionSettings) => void;
   fonts: ReaderFontSettings; onFontChange(value: ReaderFontSettings): void;
+  readingMode: boolean; onReadingModeChange(enabled: boolean): void;
 }) {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -34,6 +35,7 @@ export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSele
       <div className="modal-heading"><h2><Settings size={20} />設定と更新</h2><button autoFocus className="icon-button" aria-label="設定を閉じる" onClick={close}><X size={18} /></button></div>
       <p className="update-version">Transplate <strong>{state?.version ?? '…'}</strong><span>{state?.phase === 'unsupported' ? '開発版・フォルダー版' : 'Windows · ユーザー用インストール'}</span></p>
       <ReaderFontControls value={fonts} onChange={onFontChange} />
+      <label className="update-preference"><span><strong>読了モード（実験的）</strong><small>本文で未読の文に色を付けます。文を選んで Space で既読にします。</small></span><input type="checkbox" role="switch" aria-label="読了モード（実験的）" checked={readingMode} onChange={event => onReadingModeChange(event.target.checked)} /></label>
       <InteractionControls value={interaction} onChange={onInteractionChange} />
       <label className="update-preference"><span><strong>文の選択後にコメント欄へフォーカス</strong><small>本文や PDF で文を選ぶと、そのままコメントを入力できます。矢印キーで移動している間は原稿にフォーカスを保ちます。</small></span><input type="checkbox" role="switch" aria-label="文の選択後にコメント欄へフォーカス" checked={focusCommentOnSelect} onChange={event => onFocusCommentChange(event.target.checked)} /></label>
       <label className="update-preference"><span><strong>バックグラウンドで自動更新</strong><small>起動後と6時間ごとに確認し、更新をダウンロードします。通常の終了時に適用し、次回から新しいバージョンで起動します。</small></span><input type="checkbox" role="switch" aria-label="バックグラウンドで自動更新" checked={state?.background ?? false} disabled={!state || saving || !api} onChange={event => void run(() => api!.updateBackground(event.target.checked))} /></label>

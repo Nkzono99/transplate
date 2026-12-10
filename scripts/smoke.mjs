@@ -654,6 +654,7 @@ async function checkGitHubPicker() {
   await picker.getByLabel('リポジトリ URL', { exact: true }).fill(remote);
   assert.equal(await submit.isEnabled(), true);
   await picker.getByRole('button', { name: '閉じる', exact: true }).click();
+  await checkReadingMode(source, cloned, sourceGit);
 }
 
 async function checkFloatingComment(sentence, reader) {
@@ -708,4 +709,53 @@ async function checkFloatingComment(sentence, reader) {
   await reopened.popup.getByRole('status').filter({ hasText: '日本語の TeX にコメントを保存しました' }).waitFor();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.getParentWindow())?.close());
   assert.equal(await mainInput.inputValue(), '');
+}
+
+async function checkReadingMode(source, cloned, sourceGit) {
+  await window.getByRole('button', { name: '設定と更新', exact: true }).click();
+  const settings = window.getByRole('dialog', { name: '設定と更新' });
+  const toggle = settings.getByRole('switch', { name: '読了モード（実験的）' });
+  assert.equal(await toggle.isChecked(), false);
+  await toggle.check();
+  await settings.getByRole('button', { name: '設定を閉じる' }).click();
+  const reader = window.getByRole('region', { name: '原稿の選択操作' });
+  const japanese = window.getByRole('button', { name: 'JA 日本語', exact: true });
+  const english = window.getByRole('button', { name: 'EN English', exact: true });
+  const paragraph = window.locator('[data-paragraph]').first();
+  const sentence = index => paragraph.locator(`[data-sentence="${index}"]`);
+  const unread = () => paragraph.locator('.sentence-unread').evaluateAll(nodes => nodes.map(node => Number(node.dataset.sentence)));
+  async function mark(index, flip = false) {
+    await sentence(index).click({ button: flip ? 'right' : 'left' });
+    await reader.press('Space');
+    await paragraph.locator(`[data-sentence="${index}"].sentence-unread`).waitFor({ state: 'detached' });
+  }
+  assert.deepEqual(await unread(), [0, 1, 2]);
+  await mark(0, true);
+  assert.deepEqual(await unread(), [1, 2]);
+  await english.click();
+  assert.deepEqual(await unread(), [0, 1, 2]);
+  await mark(0);
+  await japanese.click();
+  assert.deepEqual(await unread(), [1, 2]);
+  await mark(1);
+  const gauge = window.locator('.outline button').filter({ hasText: '要旨' }).locator('.reading-gauge');
+  await Promise.all([gauge.and(window.locator('[data-celebrating="true"]')).waitFor({ state: 'attached' }), mark(2)]);
+  assert.equal(await gauge.locator('progress').evaluate(node => node.value), 3);
+  await app.evaluate(async ({ app }, root) => { process.env.TRANSPLATE_PROJECT = root; return app.getPath('userData'); }, cloned);
+  await window.reload();
+  await gauge.locator('progress[value="3"][max="3"]').waitFor({ state: 'attached' });
+  assert.equal(await gauge.getAttribute('data-celebrating'), 'false');
+
+  const file = path.join(source, 'manuscript/sections/abstract.tex');
+  const before = await readFile(file, 'utf8');
+  await writeFile(file, before.replace('本研究では、', '比較対象を先に定義する。\n本研究では、')
+    .replace('計算領域を広げる方法と、', '計算領域を段階的に広げる方法と、'));
+  sourceGit(['add', 'manuscript/sections/abstract.tex']);
+  sourceGit(['-c', 'user.name=Clone test', '-c', 'user.email=clone@example.invalid', 'commit', '-m', 'Revise one sentence and insert another']);
+  await window.getByRole('button', { name: 'Pull', exact: true }).click();
+  await paragraph.getByText('比較対象を先に定義する。', { exact: true }).waitFor();
+  assert.deepEqual(await unread(), [0, 2]);
+  await gauge.locator('progress[value="2"][max="4"]').waitFor({ state: 'attached' });
+  await english.click();
+  assert.deepEqual(await unread(), [1, 2]);
 }
