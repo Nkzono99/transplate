@@ -155,10 +155,11 @@
 .outline .section-number{min-width:28px;width:auto;white-space:nowrap;flex-shrink:0}
 @media(max-width:1200px){.review-context{padding:19px 17px}.review-content>.comment-composer{padding-left:17px;padding-right:17px}}
 
-.sentence-selected>.sentence-original,.sentence-selected .figure-prose,.sentence-selected .sentence-translated-content{background:color-mix(in srgb,var(--theme-accent) 16%,var(--theme-paper));border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
-.sentence-unread:where(:not(.sentence-selected)) > .sentence-original:not(:has(.embedded-figure)),
-.sentence-unread:where(:not(.sentence-selected)) .figure-prose,
-.sentence-unread:where(:not(.sentence-selected)) .sentence-translated-content {
+/* Selection is a frame only, so the read, flag and comment colours underneath stay visible. */
+.sentence-selected:not(.sentence-flipped, :has(.embedded-figure)),.sentence-selected .figure-prose,.sentence-selected .sentence-translated-content{outline:1px solid var(--theme-accent);border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.sentence-unread > .sentence-original:not(:has(.embedded-figure)),
+.sentence-unread .figure-prose,
+.sentence-unread .sentence-translated-content {
   background: color-mix(in srgb, var(--theme-warning-bg) 50%, var(--theme-paper));
   border-radius: 3px;
   box-decoration-break: clone;
@@ -178,9 +179,6 @@
 }
 .sentence-commented:is(.sentence-pulled, .sentence-flagged) {
   --review-stripe: linear-gradient(color-mix(in srgb, var(--theme-purple) 50%, transparent) 2px, transparent 2px);
-}
-:is(.sentence-commented, .sentence-pulled, .sentence-flagged).sentence-selected {
-  --review-wash: color-mix(in srgb, var(--review-mark) 23%, var(--theme-paper));
 }
 :is(.sentence-commented, .sentence-pulled, .sentence-flagged) > .sentence-original:not(:has(.embedded-figure)),
 :is(.sentence-commented, .sentence-pulled, .sentence-flagged) .figure-prose,
@@ -254,7 +252,7 @@
 .document-scroll:focus-visible .sentence-selected .figure-prose,
 .document-scroll:focus-visible .sentence-selected .sentence-translated-content,
 .document-scroll:focus-visible .pdf-selection-mark {
-  outline: 1px solid var(--theme-accent);
+  outline: 2px solid var(--theme-accent);
 }
 .tex-list { margin: .45em 0; padding-inline-start: 1.65em; }
 .tex-list li > p, .tex-list dd > p, .tex-labelled-item > div > p { margin: .2em 0; }
@@ -269,7 +267,22 @@
 
 .display-math{position:relative}.display-math:has(.equation-tags){padding:0 46px}.equation-tags{position:absolute;inset:0 0 0 auto;display:flex;flex-direction:column;justify-content:space-around;font-family:Georgia,serif;font-size:.95em;pointer-events:none}
 
-.pdf-selection-mark{position:absolute;background:color-mix(in srgb,var(--theme-accent) 18%,transparent);border-bottom:1px solid color-mix(in srgb,var(--theme-accent) 45%,transparent);pointer-events:none;border-radius:2px;z-index:2}
+.pdf-selection-mark{position:absolute;outline:1px solid var(--theme-accent);pointer-events:none;border-radius:2px;z-index:2}
 .pdf-comment-mark{position:absolute;background:color-mix(in srgb,var(--theme-purple) 15%,transparent);pointer-events:none;border-radius:2px;z-index:1}
 
 .equation-tags>span{flex:1;display:flex;align-items:center;justify-content:flex-end}
+.handoff-bar { display: flex; align-items: center; gap: 12px; padding: 9px 20px; border-top: 1px solid var(--theme-border); background: var(--theme-panel); font-size: 12px; color: var(--theme-secondary); }
+.handoff-bar > svg { color: var(--theme-accent); flex-shrink: 0; }
+.handoff-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.handoff-summary strong { font-weight: 500; color: var(--theme-fg); }
+.handoff-summary small { margin-left: 12px; font-size: 11px; color: var(--theme-muted); }
+.handoff-bar .button-outline, .handoff-bar .button-dark { padding: 6px 11px; font-size: 11px; }
+.composer-presets { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 9px; }
+.composer-presets button { max-width: 100%; padding: 3px 7px 3px 4px; gap: 5px; border: 1px solid var(--theme-border); border-radius: 5px; background: var(--theme-paper); color: var(--theme-secondary); font-size: 10px; }
+.composer-presets button span { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+.composer-presets kbd { min-width: 15px; padding: 0 3px; font-size: 9px; }
+.quick-comment { display: flex !important; align-items: center; gap: 9px; margin: 6px 0 !important; }
+.quick-comment kbd { min-width: 20px; flex-shrink: 0; }
+.modal .quick-comment > input:not([type=checkbox]) { flex: 1; width: auto; margin-top: 0; padding: 7px 9px; }
+.footer-status { display: flex; align-items: center; gap: 10px; }
+.document-footer .footer-flags { color: var(--theme-error); gap: 4px; font-variant-numeric: tabular-nums; }

@@ -356,6 +356,21 @@ async function checkReadingMode(source, cloned, sourceGit) {
   assert.equal(await englishGauge.locator('progress').evaluate(node => node.value), 2);
   await japanese.click();
   assert.deepEqual(await pulled(), [0, 2]);
+
+  // The flag sweep turns a local flag into a preset comment that is saved to TeX.
+  await sentence(1).click();
+  await reader.press('f');
+  await sentence(1).and(window.locator('.sentence-flagged')).waitFor();
+  await sentence(0).click();
+  await window.getByRole('button', { name: 'フラグ残り 1 文' }).waitFor();
+  await reader.press('n');
+  await paragraph.locator('[data-sentence="1"][data-selected="true"]').waitFor();
+  await reader.press('1');
+  await sentence(1).and(window.locator('.sentence-commented')).waitFor();
+  await sentence(1).and(window.locator('.sentence-flagged')).waitFor({ state: 'detached' });
+  await window.getByRole('status').filter({ hasText: 'フラグをすべて消化しました' }).waitFor();
+  assert.equal(await window.locator('.footer-flags').count(), 0);
+  assert.match(await readFile(path.join(cloned, 'manuscript/sections/abstract.tex'), 'utf8'), /^%> 冗長です。簡潔にしてください。$/m);
 }
 
 async function checkFloatingComment(sentence, reader) {
@@ -495,7 +510,7 @@ async function checkTextInteractions(sentence, reader) {
   assert.match(await window.locator('.outline').innerText(), /3\.1\s*Nested preview/);
   await sentence(0).click();
   await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-selected') === 'true');
-  assert.notEqual(await sentence(0).locator('.sentence-original').evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await sentence(0).evaluate(element => getComputedStyle(element).outlineStyle), 'solid');
   assert.equal(await window.locator('.sentence-flipped').count(), 0);
   const initialScroll = await reader.evaluate(area => area.scrollTop);
   await reader.press('Shift+ArrowDown');

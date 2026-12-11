@@ -80,25 +80,27 @@ export function useReadingProgress(
     if (keys.length) return { root, paragraph, paragraphId: selection.source.id, keys };
   }
 
-  function markRead(selection: SelectionResult | null) {
+  function markRead(selection: SelectionResult | null): { completedParagraph?: string; completedSection?: string } | undefined {
     const selected = selectedKeys(selection);
     if (!selected) return;
     const { root, paragraph, paragraphId, keys } = selected;
     const latest = current.current.get(root) ?? emptyReadMarks;
     const next = new Set(latest[language]);
     const added = new Set(keys.filter(key => !next.has(key)));
-    if (!added.size) return { completedParagraph: undefined };
+    if (!added.size) return {};
     for (const key of added) next.add(key);
     update(root, { ...latest, [language]: next });
-    if (!summary) return { completedParagraph: undefined };
-    const headings = new Set(paragraph.headings.filter(id => {
+    if (!summary) return {};
+    // Outermost first, so a chapter finished together with its last section is reported as the chapter.
+    const completed = paragraph.headings.filter(id => {
       const count = summary.sections.get(id);
       return count && count.read < count.total && count.read + added.size === count.total;
-    }));
+    });
+    const headings = new Set(completed);
     const all = summary.read < summary.total && summary.read + added.size === summary.total;
     if (all || headings.size) setCelebration({ root, language, headings, all });
     const completedParagraph = paragraph.keys.every(key => key === undefined || next.has(key)) ? paragraphId : undefined;
-    return { completedParagraph };
+    return { completedParagraph, completedSection: all ? 'all' : completed[0] };
   }
 
   function markUnread(selection: SelectionResult | null) {

@@ -61,12 +61,18 @@ export function useReviewMarks(project: Project | null, language: Language, onEr
     } catch { onError('原稿のフラグと変更箇所をこのPCに保存できませんでした。'); }
   }
 
-  function toggleFlag(selection: SelectionResult) {
+  function selectedKeys(selection: SelectionResult) {
     if (!root || !doc || selection.source.language !== language) return;
     const paragraph = indexReading(doc).byParagraph.get(selection.source.id);
     if (!paragraph || paragraph.hash !== selection.source.hash) return;
     const keys = (selection.selectedIndices ?? []).flatMap(index => paragraph.keys[index] ?? []);
-    if (!keys.length) return;
+    if (keys.length) return { root, keys };
+  }
+
+  function toggleFlag(selection: SelectionResult) {
+    const selected = selectedKeys(selection);
+    if (!selected) return;
+    const { root, keys } = selected;
     const entry = current.current.get(root) ?? emptyMarks;
     const marked = new Set(entry.flags[language]);
     const add = keys.some(key => !marked.has(key));
@@ -78,11 +84,23 @@ export function useReviewMarks(project: Project | null, language: Language, onEr
     return add;
   }
 
+  /** A saved comment reaches the agent, so it replaces the local reminder. */
+  function clearFlags(selection: SelectionResult) {
+    const selected = selectedKeys(selection);
+    if (!selected) return false;
+    const entry = current.current.get(selected.root) ?? emptyMarks;
+    const marked = new Set(entry.flags[language]);
+    for (const key of selected.keys) marked.delete(key);
+    if (marked.size === entry.flags[language].size) return false;
+    update(selected.root, { ...entry, flags: { ...entry.flags, [language]: marked } });
+    return true;
+  }
+
   function recordPull(root: string, changed?: Record<Language, string[]>) {
     if (!changed || (!changed.ja.length && !changed.en.length)) return;
     const entry = current.current.get(root) ?? emptyMarks;
     update(root, { ...entry, changes: decodeMarks(changed) });
   }
 
-  return { flags: flags[language], changes: changes[language], toggleFlag, recordPull };
+  return { flags: flags[language], changes: changes[language], toggleFlag, clearFlags, recordPull };
 }

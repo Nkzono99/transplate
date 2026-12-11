@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { defaultInteraction, shortcut, shortcutLabel, validShortcut, type InteractionSettings } from '../shared/interaction';
 
-const names = { previous: '前の文を選択', next: '次の文を選択', flip: '選択した文を反転', flag: 'あとで確認を切替', focus: '原稿とコメントのフォーカス切替' };
+const names = { previous: '前の文を選択', next: '次の文を選択', flip: '選択した文を反転', flag: 'あとで確認を切替', nextFlag: '次のフラグへ移動', focus: '原稿とコメントのフォーカス切替' };
 export function InteractionControls({ value, onChange }: { value: InteractionSettings; onChange: (value: InteractionSettings) => void }) {
   const [recording, setRecording] = useState<keyof typeof names | null>(null);
   const [error, setError] = useState('');

@@ -6,8 +6,9 @@ export interface InteractionSettings {
   flip: string;
   focus: string;
   flag: string;
+  nextFlag: string;
 }
-export const defaultInteraction: InteractionSettings = { mouse: 'right-flip', keyboard: true, previous: 'ArrowUp', next: 'ArrowDown', flip: 'Tab', focus: 'Ctrl+Shift+KeyF', flag: 'KeyF' };
+export const defaultInteraction: InteractionSettings = { mouse: 'right-flip', keyboard: true, previous: 'ArrowUp', next: 'ArrowDown', flip: 'Tab', focus: 'Ctrl+Shift+KeyF', flag: 'KeyF', nextFlag: 'KeyN' };
 export function readInteraction(raw: string | null): InteractionSettings {
   try {
     const value = JSON.parse(raw ?? '{}');
@@ -19,6 +20,8 @@ export function readInteraction(raw: string | null): InteractionSettings {
     if (assigned.size !== 4) return defaultInteraction;
     if (typeof value.flag === 'string' && (value.flag === '' || validShortcut(value.flag))) result.flag = value.flag;
     if (assigned.has(result.flag)) result.flag = '';
+    if (typeof value.nextFlag === 'string' && (value.nextFlag === '' || validShortcut(value.nextFlag))) result.nextFlag = value.nextFlag;
+    if (assigned.has(result.nextFlag) || result.nextFlag === result.flag) result.nextFlag = '';
     return result;
   } catch { return defaultInteraction; }
 }

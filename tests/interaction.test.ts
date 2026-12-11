@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultInteraction, mouseFlips, readInteraction, shortcut, validShortcut } from '../src/shared/interaction';
+import { defaultQuickComments, quickCommentSlot, readQuickComments } from '../src/shared/quick-comments';
 test('mouse modes separate selection from flipping and retain the Shift alternative', () => {
   assert.equal(mouseFlips('right-flip', false, false), false);
   assert.equal(mouseFlips('right-flip', true, false), true);
@@ -23,4 +24,17 @@ test('the new flag shortcut preserves older profiles that use F for another acti
   assert.equal(older.flip, 'KeyF');
   assert.equal(older.flag, '');
   assert.equal(readInteraction('{"flag":"KeyG"}').flag, 'KeyG');
+});
+
+test('quick comments keep their digit slots and the next-flag key yields to older assignments', () => {
+  assert.deepEqual(readQuickComments(null), [...defaultQuickComments]);
+  const stored = readQuickComments(JSON.stringify(['', 'Cite a\nsource.', 3]));
+  assert.equal(stored.length, defaultQuickComments.length);
+  assert.deepEqual(stored.slice(0, 3), ['', 'Cite a source.', '']);
+  assert.equal(quickCommentSlot('Digit2'), 1);
+  assert.equal(quickCommentSlot('Numpad9'), 8);
+  assert.equal(quickCommentSlot('Shift+Digit2'), undefined);
+  assert.equal(quickCommentSlot('Digit0'), undefined);
+  assert.equal(readInteraction('{"flip":"KeyN"}').nextFlag, '');
+  assert.equal(readInteraction('{"flag":"KeyN"}').nextFlag, '');
 });

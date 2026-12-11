@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Send, Settings, Sparkles, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Send, Settings, Sparkles, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
@@ -20,11 +20,15 @@ import { splitSentences } from './shared/sentences';
 import { readable } from './shared/manuscript-text';
 import { resolveTexReferences } from './shared/tex';
 import { readReaderFonts, readerFontStyle } from './shared/reader-fonts';
+import { indexReading } from './shared/reading-progress';
+import { normalizeQuickComment, quickCommentSlot, readQuickComments } from './shared/quick-comments';
 const PdfViewer = lazy(() => import('./components/PdfViewer').then(module => ({ default: module.PdfViewer })));
 
 const api = window.transplate;
 const names = { ja: '日本語', en: 'English' };
 const noHeadings: ManuscriptHeading[] = [];
+const noPositions: number[] = [];
+type Handoff = { root: string; language: Language; section: string };
 type Modal = 'clone' | 'git' | 'log' | null;
 type ScrollAnchor = { id: string; offset: number };
 type ReadingMenu = { root: string; language: Language; headingId: string; x: number; y: number; trigger: HTMLButtonElement };
@@ -53,6 +57,9 @@ export function App() {
   const [focusCommentOnSelect, setFocusCommentOnSelect] = useState(() => localStorage.getItem('transplate.focusCommentOnSelect') === 'true');
   const [readingMode, setReadingMode] = useState(() => localStorage.getItem('transplate.readingMode') === 'true');
   const [readingMenu, setReadingMenu] = useState<ReadingMenu | null>(null);
+  const [quickComments, setQuickComments] = useState(() => readQuickComments(localStorage.getItem('transplate.quickComments')));
+  const [handoff, setHandoff] = useState<Handoff | null>(null);
+  const [flagsCleared, setFlagsCleared] = useState(false);
   const focusAfterSelection = focusCommentOnSelect && !readingMode;
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [projectPicker, setProjectPicker] = useState(false);
@@ -86,6 +93,9 @@ export function App() {
   const documentArea = useRef<HTMLDivElement>(null);
   const sentenceReveal = useRef(0);
   const pdfCommandSequence = useRef(0);
+  // The sentence reached with the next-flag key. While it stays selected, saving a comment moves on to the next flag.
+  const sweepTarget = useRef<{ id: string; index: number } | undefined>(undefined);
+  const afterSave = useRef<'next' | 'flag' | undefined>(undefined);
   const [pdfCommand, setPdfCommand] = useState<PdfKeyboardCommand>();
   const focusDocument = useCallback(() => {
     if (commentHost && !document.hasFocus()) void api?.focusReviewWindow('document').catch(() => {});
@@ -116,6 +126,14 @@ export function App() {
     const quote = readable(resolveTexReferences(sentence.renderRaw ?? sentence.raw, doc?.tex?.references));
     return /[\p{L}\p{N}]/u.test(quote) ? [{ paragraph, index: sentence.index, quote }] : [];
   })), [doc?.paragraphs, doc?.tex]);
+  const flagPositions = useMemo(() => {
+    if (!doc || !reviewMarks.flags.size) return noPositions;
+    const index = indexReading(doc);
+    return navigation.flatMap((item, position) => {
+      const key = index.byParagraph.get(item.paragraph.id)?.keys[item.index];
+      return key && reviewMarks.flags.has(key) ? [position] : [];
+    });
+  }, [doc, navigation, reviewMarks.flags]);
   const draftKey = selection ? `${selection.source.id}:${selection.sentences.flatMap(match => match.sourceIndices).join(',') || 'paragraph'}` : '';
   const other = language === 'ja' ? 'en' : 'ja';
   currentView.current = project ? { root: project.root, language, mode, drafts: drafts.current, selection, zoom } : null;
@@ -204,7 +222,7 @@ export function App() {
         return;
       }
       if (event.key === 'Shift') setShift(true);
-      if (event.key === 'Escape' && !modal) { setCommentAction(null); setProjectPicker(false); ++sequence.current; setFlips({}); setFlipReset(value => value + 1); setSelection(null); window.getSelection()?.removeAllRanges(); }
+      if (event.key === 'Escape' && !modal) { setHandoff(null); setCommentAction(null); setProjectPicker(false); ++sequence.current; setFlips({}); setFlipReset(value => value + 1); setSelection(null); window.getSelection()?.removeAllRanges(); }
       if ((event.ctrlKey || event.metaKey) && event.key === 'o') { event.preventDefault(); if (api && !busy) void openProject(); }
     }
     const up = (e: KeyboardEvent) => { if (e.key === 'Shift') setShift(false); };
@@ -212,6 +230,7 @@ export function App() {
     window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
   }, [busy, perform, modal, showUpdates, interaction.focus, selection, focusComment, focusDocument]);
+  useEffect(() => { if (!flagsCleared) return; const timer = setTimeout(() => setFlagsCleared(false), 850); return () => clearTimeout(timer); }, [flagsCleared]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4500); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => {
     let canceled = false; setPdf(null);
@@ -223,6 +242,7 @@ export function App() {
   useEffect(() => { localStorage.setItem('transplate.readerFonts', JSON.stringify(fonts)); }, [fonts]);
   useEffect(() => { localStorage.setItem('transplate.focusCommentOnSelect', String(focusCommentOnSelect)); }, [focusCommentOnSelect]);
   useEffect(() => { localStorage.setItem('transplate.readingMode', String(readingMode)); }, [readingMode]);
+  useEffect(() => { localStorage.setItem('transplate.quickComments', JSON.stringify(quickComments)); }, [quickComments]);
   useEffect(() => { if (api) api.recent().then(setRecentProjects).catch(() => {}); }, [project?.root]);
   useEffect(() => {
     if (scrollToRestore.current === null) return;
@@ -318,20 +338,13 @@ export function App() {
     return true;
   }
 
-  async function navigateSentence(direction: number, flip = false) {
-    window.getSelection()?.removeAllRanges();
-    if (!navigation.length) return;
+  function selectedPositions() {
     const selected = selection?.selectedIndices ?? selection?.sentences.flatMap(match => match.sourceIndices) ?? [];
-    const positions = navigation.flatMap((item, index) => item.paragraph.id === selection?.source.id && selected.includes(item.index) ? [index] : []);
-    let position = direction > 0 ? positions.at(-1) : positions[0];
-    if (position === undefined) {
-      const visible = navigation.findIndex(item => { const node = document.getElementById(item.paragraph.id); return node && node.getBoundingClientRect().bottom >= (documentArea.current?.getBoundingClientRect().top ?? 0); });
-      position = Math.max(0, visible);
-    } else if (direction) position = Math.max(0, Math.min(navigation.length - 1, position + direction));
-    const item = navigation[position];
-    const indices = flip && selection?.source.id === item.paragraph.id && selected.length ? selected : [item.index];
+    return navigation.flatMap((item, index) => item.paragraph.id === selection?.source.id && selected.includes(item.index) ? [index] : []);
+  }
+  async function showSentence(item: typeof navigation[number], indices: number[], flip: boolean, direction: number) {
     const result = await choose({ language, paragraphId: item.paragraph.id, sentenceIndices: indices, quote: item.quote, interaction: flip ? 'flip' : undefined }, false);
-    if (!result) return;
+    if (!result) return false;
     if (mode === 'pdf' && pdf) setPdfCommand({ id: ++pdfCommandSequence.current, data: pdf, selection: result, quote: item.quote, flip, direction });
     else {
       cancelAnimationFrame(sentenceReveal.current);
@@ -344,7 +357,56 @@ export function App() {
         revealSentence(area, top, bottom);
       });
     }
+    return true;
   }
+  async function navigateSentence(direction: number, flip = false) {
+    window.getSelection()?.removeAllRanges();
+    if (!navigation.length) return;
+    const selected = selection?.selectedIndices ?? selection?.sentences.flatMap(match => match.sourceIndices) ?? [];
+    const positions = selectedPositions();
+    let position = direction > 0 ? positions.at(-1) : positions[0];
+    if (position === undefined) {
+      const visible = navigation.findIndex(item => { const node = document.getElementById(item.paragraph.id); return node && node.getBoundingClientRect().bottom >= (documentArea.current?.getBoundingClientRect().top ?? 0); });
+      position = Math.max(0, visible);
+    } else if (direction) position = Math.max(0, Math.min(navigation.length - 1, position + direction));
+    const item = navigation[position];
+    const indices = flip && selection?.source.id === item.paragraph.id && selected.length ? selected : [item.index];
+    await showSentence(item, indices, flip, direction);
+  }
+  /** Clearing the last flag is rewarded like finishing a chapter. */
+  function celebrateFlagsCleared() {
+    setNotice('フラグをすべて消化しました');
+    setFlagsCleared(true);
+  }
+  function sweeping() {
+    const target = sweepTarget.current;
+    return !!target && selection?.source.id === target.id && !!selection.selectedIndices?.includes(target.index);
+  }
+  /** Visits flagged sentences in manuscript order and wraps around; `headingId` starts at that section's first flag. */
+  async function goToFlag(headingId?: string, cleared = false) {
+    window.getSelection()?.removeAllRanges();
+    let candidates = flagPositions;
+    if (headingId && doc) {
+      const index = indexReading(doc);
+      const inSection = candidates.filter(position => index.byParagraph.get(navigation[position].paragraph.id)?.headings.includes(headingId));
+      if (inSection.length) candidates = [inSection[0]];
+    }
+    if (!candidates.length) {
+      sweepTarget.current = undefined;
+      if (cleared) celebrateFlagsCleared();
+      else setNotice('フラグの付いた文はありません');
+      return;
+    }
+    const here = headingId ? -1 : selectedPositions().at(-1) ?? -1;
+    const item = navigation[candidates.find(position => position > here) ?? candidates[0]];
+    if (await showSentence(item, [item.index], false, 1)) sweepTarget.current = { id: item.paragraph.id, index: item.index };
+  }
+  useEffect(() => {
+    const advance = afterSave.current;
+    afterSave.current = undefined;
+    if (advance === 'flag') void goToFlag(undefined, true);
+    else if (advance) void navigateSentence(1);
+  }, [project]);
   function cancelParagraphPulse(id: string) {
     for (const animation of document.getElementById(id)?.getAnimations() ?? []) {
       if (animation.id === 'paragraph-reading-complete') animation.cancel();
@@ -360,6 +422,7 @@ export function App() {
         { backgroundColor: 'transparent' },
       ], { id: 'paragraph-reading-complete', duration: 560, easing: 'ease-out' });
     }
+    if (result?.completedSection && project) setHandoff({ root: project.root, language, section: result.completedSection });
     return result;
   }
 
@@ -371,7 +434,14 @@ export function App() {
       if (event.repeat) return;
       const flagged = reviewMarks.toggleFlag(selection);
       if (flagged) markSentenceRead(selection);
-      if (flagged !== undefined && mode === 'pdf' && pdf) setNotice(flagged ? 'あとで確認に追加しました。フラグは本文で表示されます。' : 'フラグを外しました');
+      const selected = selectedPositions();
+      if (flagged === false && flagPositions.length && flagPositions.every(position => selected.includes(position))) celebrateFlagsCleared();
+      else if (flagged !== undefined && mode === 'pdf' && pdf) setNotice(flagged ? 'あとで確認に追加しました。フラグは本文で表示されます。' : 'フラグを外しました');
+      return;
+    }
+    if (interaction.keyboard && key && key === interaction.nextFlag && !busy) {
+      event.preventDefault();
+      if (!event.repeat) void goToFlag();
       return;
     }
     if ((key === 'Space' || key === 'Shift+Space') && readingMode && mode !== 'tex' && selection && !busy) {
@@ -396,7 +466,27 @@ export function App() {
     } else if (key === 'ArrowRight' && selection) {
       event.preventDefault();
       if (!event.repeat) focusComment();
+    } else {
+      const slot = quickCommentSlot(key);
+      const body = slot === undefined ? '' : normalizeQuickComment(quickComments[slot] ?? '');
+      if (!body || !selection) return;
+      event.preventDefault();
+      if (!event.repeat && !busy) void saveQuickComment(slot!, body);
     }
+  }
+
+  /** Saves a preset as an ordinary `%>` comment and moves on, so reading keeps its rhythm. */
+  async function saveQuickComment(slot: number, body: string) {
+    if (!api || !selection) return;
+    const selected = selection;
+    const advance = sweeping() ? 'flag' : 'next';
+    await perform('コメントを保存', () => api.comment({ paragraphId: selected.source.id, expectedHash: selected.source.hash, quote: selected.quote, body }), p => {
+      markSentenceRead(selected);
+      reviewMarks.clearFlags(selected);
+      afterSave.current = advance;
+      setProject(p);
+      setNotice(`定型コメント ${slot + 1}「${body}」を保存しました`);
+    });
   }
 
   async function saveComment(body: string) {
@@ -404,15 +494,20 @@ export function App() {
     const selected = selection;
     const selectedDraftKey = draftKey;
     const selectionSequence = sequence.current;
+    const inSweep = sweeping();
     const saved = await perform('コメントを保存', () => api.comment({ paragraphId: selected.source.id, expectedHash: selected.source.hash, quote: selected.quote, body }), p => {
       markSentenceRead(selected);
+      reviewMarks.clearFlags(selected);
       const draftUnchanged = drafts.current[selectedDraftKey] === body;
       if (draftUnchanged) drafts.current = { ...drafts.current, [selectedDraftKey]: '' };
       if (currentView.current) currentView.current.drafts = drafts.current;
       scheduleViewSave();
       setProject(p);
       setNotice(`${names[selected.source.language]}の TeX にコメントを保存しました`);
-      if (draftUnchanged && sequence.current === selectionSequence && !document.querySelector('[role="dialog"]')) focusDocument();
+      if (draftUnchanged && sequence.current === selectionSequence && !document.querySelector('[role="dialog"]')) {
+        focusDocument();
+        if (inSweep) afterSave.current = 'flag';
+      }
     });
     return !!saved;
   }
@@ -428,7 +523,7 @@ export function App() {
   const composer = project && selection ? <CommentComposer
     key={`${project.root}:${draftKey}`} draft={drafts.current[draftKey] ?? ''} draftKey={draftKey}
     language={selection.source.language} busy={!!busy || !!modal || showUpdates} inputRef={selectionInput}
-    onDraft={recordDraft} onSave={saveComment}
+    onDraft={recordDraft} onSave={saveComment} presets={quickComments}
     onReturnToDocument={interaction.keyboard && !modal && !showUpdates ? focusDocument : undefined}
     headingAction={!commentHost && api ? <button className="icon-button" title="別ウィンドウで開く" aria-label="添削コメントを別ウィンドウで開く" onClick={detachComment}><ArrowUpRight size={15} /></button> : undefined}
   /> : null;
@@ -482,6 +577,10 @@ export function App() {
     ? readingSummary?.sections.get(readingMenu.headingId) : undefined;
   const readingComplete = !!readingSummary?.total && readingSummary.read === readingSummary.total;
   const chaptered = sections.some(heading => heading.kind === 'chapter');
+  const handoffCount = handoff && handoff.root === project?.root && handoff.language === language
+    ? handoff.section === 'all' ? readingSummary : readingSummary?.sections.get(handoff.section) : undefined;
+  const handoffHeading = handoff && sections.find(heading => heading.id === handoff.section);
+  const handoffFlags = handoffCount ? handoffCount.flagged + handoffCount.both : 0;
   const comments = useMemo(() => project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [], [project?.comments, commentFilter]);
 
   return <PreviewProvider project={project} language={language} assetVersion={assetVersion} fonts={fonts}><div className={`app${shift ? ' is-shifting' : ''}`} style={fontStyles}>
@@ -565,7 +664,7 @@ export function App() {
           <div className="outline-heading">目次<span>{sections.length}</span></div>
           {readingSummary && <div className="reading-overview" aria-live="polite">
             <span>{readingComplete ? '読了' : `${readingSummary.read}/${readingSummary.total} 文既読`}</span>
-            {readingSummary.total > 0 && <ReadingGauge count={readingSummary} label={`${names[language]}の読了状況`} celebrating={reading.celebration?.all} />}
+            {readingSummary.total > 0 && <ReadingGauge count={readingSummary} label={`${names[language]}の読了状況`} celebrating={reading.celebration?.all} cleared={flagsCleared} />}
           </div>}
           <nav className="outline" onScroll={() => setReadingMenu(null)}>{sections.map(heading => {
             const count = readingSummary?.sections.get(heading.id);
@@ -597,7 +696,15 @@ export function App() {
               </article>
             </>}
           </div>
-          <footer className="document-footer"><span><Circle size={7} fill="currentColor" />{mode === 'pdf' && pdf ? 'PDF' : mode === 'tex' ? 'TeX ソース' : '本文プレビュー'}</span><span>{paragraphs.length} 段落 · {names[language]}</span><button disabled={!paragraphs.length || !!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setMode('pdf'); setNotice('PDF を更新しました'); })}><RefreshCw size={12} />ビルド</button></footer>
+          {handoff && handoffCount && <div className="handoff-bar" role="status">
+            <Check size={14} aria-hidden="true" />
+            <span className="handoff-summary"><strong>{handoff.section === 'all' ? '原稿全体' : `${handoffHeading?.number ? `${handoffHeading.number} ` : ''}${handoffHeading?.title ?? 'この章・節'}`}</strong>を読み終えました<small>コメント {handoffCount.commented + handoffCount.both} 文 · フラグ残り {handoffFlags} 文</small></span>
+            {handoffFlags > 0
+              ? <button className="button-outline" disabled={!!busy} onClick={() => { focusDocument(); void goToFlag(handoff.section === 'all' ? undefined : handoff.section); }}><Flag size={13} />フラグを消化</button>
+              : <button className="button-dark" disabled={!project.git.available || !!busy} onClick={() => { setHandoff(null); showGit(); }}><GitCommitHorizontal size={14} />Commit & Push</button>}
+            <button className="icon-button" title="閉じる" aria-label="読了の案内を閉じる" onClick={() => { setHandoff(null); focusDocument(); }}><X size={14} /></button>
+          </div>}
+          <footer className="document-footer"><span><Circle size={7} fill="currentColor" />{mode === 'pdf' && pdf ? 'PDF' : mode === 'tex' ? 'TeX ソース' : '本文プレビュー'}</span><span className="footer-status">{paragraphs.length} 段落 · {names[language]}{flagPositions.length > 0 && <button className="footer-flags" title="次のフラグへ移動" disabled={!!busy} onClick={() => { focusDocument(); void goToFlag(); }}><Flag size={10} />フラグ残り {flagPositions.length} 文</button>}</span><button disabled={!paragraphs.length || !!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setMode('pdf'); setNotice('PDF を更新しました'); })}><RefreshCw size={12} />ビルド</button></footer>
         </section>
 
         <aside className="review-panel">
@@ -643,7 +750,7 @@ export function App() {
       readingMenu.trigger.focus({ preventScroll: true });
       setReadingMenu(null);
     }}>この章・節を未読に戻す</button></div>}
-    {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} interaction={interaction} onInteractionChange={setInteraction} fonts={fonts} onFontChange={setFonts} readingMode={readingMode} onReadingModeChange={enabled => { setReadingMode(enabled); if (enabled) setMode('reader'); }} />}
+    {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} interaction={interaction} onInteractionChange={setInteraction} fonts={fonts} onFontChange={setFonts} quickComments={quickComments} onQuickCommentsChange={setQuickComments} readingMode={readingMode} onReadingModeChange={enabled => { setReadingMode(enabled); if (enabled) setMode('reader'); }} />}
     {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setModal(null); }}><section className={`modal ${modal === 'git' ? 'git-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'clone' ? 'GitHub からクローン' : modal === 'git' ? 'Commit & Push' : '実行ログ'}><div className="modal-heading"><h2>{modal === 'clone' ? <><Github size={20} />GitHub からクローン</> : modal === 'git' ? <><GitCommitHorizontal size={21} />Commit & Push</> : '実行ログ'}</h2><button className="icon-button" aria-label="閉じる" disabled={!!busy} onClick={() => setModal(null)}><X size={18} /></button></div>
       {modal === 'clone' && api ? <CloneForm api={api} busy={!!busy} url={cloneURL} onURLChange={setCloneURL} onClone={request => {
         void perform('クローン中', () => api.clone(request), p => { if (p) { rememberView(); displayProject(p); } });
