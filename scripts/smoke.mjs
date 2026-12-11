@@ -104,8 +104,8 @@ try {
   await window.getByRole('status').waitFor();
   await sentence(0).and(window.locator('.sentence-commented')).waitFor();
   assert.equal(await sentence(1).and(window.locator('.sentence-commented')).count(), 0);
+  // Saving moves on to the next sentence.
   await window.mouse.move(8, 8);
-  await window.keyboard.press('ArrowDown');
   await sentence(1).and(window.locator('[data-selected="true"]')).waitFor();
   assert.equal(await sentence(1).evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
   await window.keyboard.press('ArrowUp');
@@ -351,6 +351,8 @@ async function checkReadingMode(source, cloned, sourceGit) {
   await englishGauge.locator('[data-kind="commented"]').waitFor();
   assert.deepEqual(await unread(), [2]);
   assert.deepEqual(await pulled(), []);
+  await paragraph.locator('[data-sentence="2"][data-selected="true"]').waitFor();
+  await sentence(1).click();
   await reader.press('f');
   await englishGauge.locator('[data-kind="both"]').waitFor();
   assert.equal(await englishGauge.locator('progress').evaluate(node => node.value), 2);
@@ -513,11 +515,18 @@ async function checkTextInteractions(sentence, reader) {
   assert.equal(await sentence(0).evaluate(element => getComputedStyle(element).outlineStyle), 'solid');
   assert.equal(await window.locator('.sentence-flipped').count(), 0);
   const initialScroll = await reader.evaluate(area => area.scrollTop);
-  await reader.press('Shift+ArrowDown');
+  await reader.press('Control+ArrowDown');
   assert.ok(await reader.evaluate(area => area.scrollTop) >= initialScroll + 60);
   assert.equal(await sentence(0).getAttribute('data-selected'), 'true');
-  await reader.press('Shift+ArrowUp');
+  await reader.press('Control+ArrowUp');
   assert.equal(await reader.evaluate(area => area.scrollTop), initialScroll);
+  // Shift extends the selection from its anchor and shrinks it back.
+  await reader.press('Shift+ArrowDown');
+  await sentence(1).and(window.locator('[data-selected="true"]')).waitFor();
+  assert.equal(await sentence(0).getAttribute('data-selected'), 'true');
+  await reader.press('Shift+ArrowUp');
+  await sentence(1).and(window.locator('[data-selected="false"]')).waitFor();
+  assert.equal(await sentence(0).getAttribute('data-selected'), 'true');
   await reader.press('ArrowDown');
   await window.waitForFunction(() => document.querySelector('[data-sentence="1"]')?.getAttribute('data-selected') === 'true');
   await reader.press('Tab');
@@ -846,6 +855,8 @@ async function checkDraftsAndSettings(reader) {
   await window.getByRole('button', { name: '論文プロジェクトを切り替え', exact: true }).click();
   await window.locator('.project-menu>button').filter({ hasText: 'Boundary conditions in particle simulations' }).click();
   await window.waitForFunction(() => document.querySelector('textarea[aria-label="添削コメント"]')?.value === 'First project draft, not saved.');
+  // The position is restored after the next frame, so wait for it rather than reading it once.
+  await window.waitForFunction(anchor => Math.abs(document.getElementById(anchor.id).getBoundingClientRect().top - document.querySelector('.document-scroll').getBoundingClientRect().top - anchor.offset) < 2, scrollAnchor, { timeout: 3000 }).catch(() => {});
   const restoredOffset = await window.evaluate(anchor => document.getElementById(anchor.id).getBoundingClientRect().top - document.querySelector('.document-scroll').getBoundingClientRect().top, scrollAnchor);
   assert.ok(Math.abs(restoredOffset - scrollAnchor.offset) < 2, `Reading position moved: ${scrollAnchor.offset} / ${restoredOffset}`);
   const recent = await window.evaluate(() => window.transplate.recent());

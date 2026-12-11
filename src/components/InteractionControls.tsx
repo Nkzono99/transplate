@@ -10,7 +10,7 @@ export function InteractionControls({ value, onChange }: { value: InteractionSet
       <option value="right-flip">左：選択 ／ 右：反転</option><option value="left-flip">左：反転 ／ 右：選択</option><option value="shift-flip">クリック：選択 ／ Shift＋クリック：反転</option>
     </select></label>
     <label className="keyboard-preference"><input type="checkbox" checked={value.keyboard} onChange={event => onChange({ ...value, keyboard: event.target.checked })} />原稿で選択・反転・フラグのキーを使う</label>
-    <p className="small muted">原稿では Shift＋↑／↓でスクロール、→でコメント欄へ移動できます。空のコメント欄では←で原稿へ戻れます。</p>
+    <p className="small muted">原稿では Ctrl＋↑／↓でスクロール、Shift＋↑／↓で同じ段落の文を続けて選択、→でコメント欄へ移動できます。空のコメント欄では←で原稿へ戻れます。</p>
     <p className="small muted">キー表示をクリックして、新しいキーを押すと変更できます。</p>
     {Object.entries(names).map(([key, label]) => <div className="key-binding" key={key}><span>{label}</span><button className="button-outline" aria-label={`${label}のキー`} data-recording={recording === key} onClick={() => { setRecording(key as keyof typeof names); setError(''); }} onBlur={() => setRecording(null)} onKeyDown={event => {
       if (recording !== key) return;

@@ -96,6 +96,7 @@ export function App() {
   // The sentence reached with the next-flag key. While it stays selected, saving a comment moves on to the next flag.
   const sweepTarget = useRef<{ id: string; index: number } | undefined>(undefined);
   const afterSave = useRef<'next' | 'flag' | undefined>(undefined);
+  const selectionAnchor = useRef<{ id: string; position: number } | undefined>(undefined);
   const [pdfCommand, setPdfCommand] = useState<PdfKeyboardCommand>();
   const focusDocument = useCallback(() => {
     if (commentHost && !document.hasFocus()) void api?.focusReviewWindow('document').catch(() => {});
@@ -342,10 +343,10 @@ export function App() {
     const selected = selection?.selectedIndices ?? selection?.sentences.flatMap(match => match.sourceIndices) ?? [];
     return navigation.flatMap((item, index) => item.paragraph.id === selection?.source.id && selected.includes(item.index) ? [index] : []);
   }
-  async function showSentence(item: typeof navigation[number], indices: number[], flip: boolean, direction: number) {
-    const result = await choose({ language, paragraphId: item.paragraph.id, sentenceIndices: indices, quote: item.quote, interaction: flip ? 'flip' : undefined }, false);
+  async function showSentence(item: typeof navigation[number], indices: number[], flip: boolean, direction: number, quote = item.quote) {
+    const result = await choose({ language, paragraphId: item.paragraph.id, sentenceIndices: indices, quote, interaction: flip ? 'flip' : undefined }, false);
     if (!result) return false;
-    if (mode === 'pdf' && pdf) setPdfCommand({ id: ++pdfCommandSequence.current, data: pdf, selection: result, quote: item.quote, flip, direction });
+    if (mode === 'pdf' && pdf) setPdfCommand({ id: ++pdfCommandSequence.current, data: pdf, selection: result, quote, flip, direction });
     else {
       cancelAnimationFrame(sentenceReveal.current);
       sentenceReveal.current = requestAnimationFrame(() => {
@@ -377,6 +378,19 @@ export function App() {
   function celebrateFlagsCleared() {
     setNotice('フラグをすべて消化しました');
     setFlagsCleared(true);
+  }
+  /** Shift+↑／↓ grows or shrinks the selection from its anchor, within one paragraph because a comment belongs to one paragraph. */
+  async function extendSelection(direction: number) {
+    window.getSelection()?.removeAllRanges();
+    const positions = selectedPositions();
+    if (!selection || !positions.length) return navigateSentence(direction);
+    const first = positions[0], last = positions.at(-1)!;
+    const anchor = selectionAnchor.current?.id === selection.source.id && positions.includes(selectionAnchor.current.position) ? selectionAnchor.current.position : direction > 0 ? first : last;
+    const focus = (anchor === first ? last : first) + direction;
+    const item = navigation[focus];
+    if (!item || item.paragraph.id !== selection.source.id) return;
+    const range = navigation.slice(Math.min(anchor, focus), Math.max(anchor, focus) + 1);
+    if (await showSentence(item, range.map(entry => entry.index), false, direction, range.map(entry => entry.quote).join(' '))) selectionAnchor.current = { id: item.paragraph.id, position: anchor };
   }
   function sweeping() {
     const target = sweepTarget.current;
@@ -460,9 +474,12 @@ export function App() {
     else if (key === interaction.flip && selection) { event.preventDefault(); if (!event.repeat) void navigateSentence(0, true); }
     else if (key === 'Shift+ArrowUp' || key === 'Shift+ArrowDown') {
       event.preventDefault();
+      void extendSelection(key === 'Shift+ArrowUp' ? -1 : 1);
+    } else if (key === 'Ctrl+ArrowUp' || key === 'Ctrl+ArrowDown') {
+      event.preventDefault();
       cancelAnimationFrame(sentenceReveal.current);
       setPdfCommand(undefined);
-      event.currentTarget.scrollBy({ top: key === 'Shift+ArrowUp' ? -72 : 72, behavior: 'instant' });
+      event.currentTarget.scrollBy({ top: key === 'Ctrl+ArrowUp' ? -72 : 72, behavior: 'instant' });
     } else if (key === 'ArrowRight' && selection) {
       event.preventDefault();
       if (!event.repeat) focusComment();
@@ -506,7 +523,7 @@ export function App() {
       setNotice(`${names[selected.source.language]}の TeX にコメントを保存しました`);
       if (draftUnchanged && sequence.current === selectionSequence && !document.querySelector('[role="dialog"]')) {
         focusDocument();
-        if (inSweep) afterSave.current = 'flag';
+        afterSave.current = inSweep ? 'flag' : 'next';
       }
     });
     return !!saved;

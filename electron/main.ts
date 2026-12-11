@@ -92,6 +92,13 @@ if (primaryInstance) app.whenReady().then(async () => {
     ] },
   ]));
   window = new BrowserWindow({ width: 1480, height: 960, minWidth: 1020, minHeight: 680, backgroundColor: '#FBFBFB', title: 'Transplate', icon: path.join(here, process.platform === 'win32' ? '../dist/app-icon.ico' : '../dist/app-icon.png'), show: !process.env.TRANSPLATE_SMOKE, webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: process.env.TRANSPLATE_SMOKE !== '1' } });
+  if (process.env.TRANSPLATE_SMOKE === '1') {
+    // A hidden window renders about one frame per second, which made every test action wait on requestAnimationFrame.
+    // Show it off screen without focus or a taskbar button so that it renders at the normal rate.
+    window.setSkipTaskbar(true);
+    window.setPosition(-30000, -30000);
+    window.showInactive();
+  }
   const commentWindow = attachCommentWindow(window, path.join(app.getPath('userData'), 'comment-window.json'), process.env.TRANSPLATE_SMOKE === '1');
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
