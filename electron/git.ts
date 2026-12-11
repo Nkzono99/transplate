@@ -1,4 +1,5 @@
-import type { GitStatus } from '../src/shared/types';
+import type { GitStatus, PullMode } from '../src/shared/types';
+import { pullModes } from '../src/shared/types';
 import { run } from './process';
 
 const gitEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' });
@@ -46,11 +47,27 @@ export async function commit(root: string, message: string, files: string[]) {
   return git(root, ['commit', '--only', '-m', message.trim(), '--', ...paths]);
 }
 
-export async function pull(root: string) {
+/**
+ * Fast-forwards when possible. When local and remote histories have diverged, `ff` reports it so the user can
+ * choose `merge` (always a merge commit) or `rebase`; either is aborted on conflict and leaves the branch unchanged.
+ */
+export async function pull(root: string, mode: PullMode = 'ff'): Promise<{ output: string; diverged?: { ahead: number; behind: number } }> {
+  if (!pullModes.includes(mode)) throw new Error('Pull の方法が正しくありません。');
   const current = await status(root);
   if (!current.available || !current.upstream) throw new Error('追跡先のある Git ブランチを開いてください。');
   if (current.files.length) throw new Error('変更をコミットしてから Pull してください。');
-  return git(root, ['pull', '--ff-only']);
+  let output = await git(root, ['fetch']);
+  const [ahead, behind] = (await git(root, ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}'])).trim().split(/\s+/).map(Number);
+  if (!behind) return { output: output + 'Already up to date.\n' };
+  if (!ahead) return { output: output + await git(root, ['merge', '--ff-only', '@{upstream}']) };
+  if (mode === 'ff') return { output, diverged: { ahead, behind } };
+  try {
+    output += await git(root, mode === 'merge' ? ['merge', '--no-ff', '--no-edit', '@{upstream}'] : ['rebase', '@{upstream}']);
+    return { output };
+  } catch (error) {
+    await git(root, [mode, '--abort']).catch(() => '');
+    throw new Error(`${mode === 'merge' ? 'マージ' : 'リベース'}できなかったため中止し、Pull 前の状態に戻しました。競合は Git クライアントで解消してください。\n${(error as Error).message}`);
+  }
 }
 
 export async function push(root: string) {

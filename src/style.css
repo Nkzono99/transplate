@@ -277,6 +277,7 @@
 .handoff-summary strong { font-weight: 500; color: var(--theme-fg); }
 .handoff-summary small { margin-left: 12px; font-size: 11px; color: var(--theme-muted); }
 .handoff-bar .button-outline, .handoff-bar .button-dark { padding: 6px 11px; font-size: 11px; }
+.pull-choice { border-top: 0; border-bottom: 1px solid var(--theme-border); }
 .composer-presets { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 9px; }
 .composer-presets button { max-width: 100%; padding: 3px 7px 3px 4px; gap: 5px; border: 1px solid var(--theme-border); border-radius: 5px; background: var(--theme-paper); color: var(--theme-secondary); font-size: 10px; }
 .composer-presets button span { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }

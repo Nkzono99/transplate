@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
-import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand } from './shared/types';
+import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand, PullMode } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
 import { FloatingComment, openCommentHost } from './components/FloatingComment';
@@ -60,6 +60,7 @@ export function App() {
   const [readingMenu, setReadingMenu] = useState<ReadingMenu | null>(null);
   const [quickComments, setQuickComments] = useState(() => readQuickComments(localStorage.getItem('transplate.quickComments')));
   const [handoff, setHandoff] = useState<Handoff | null>(null);
+  const [pullChoice, setPullChoice] = useState<{ ahead: number; behind: number } | null>(null);
   const [flagsCleared, setFlagsCleared] = useState(false);
   const focusAfterSelection = focusCommentOnSelect && !readingMode;
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
@@ -224,7 +225,7 @@ export function App() {
         return;
       }
       if (event.key === 'Shift') setShift(true);
-      if (event.key === 'Escape' && !modal) { setHandoff(null); setCommentAction(null); setProjectPicker(false); ++sequence.current; setFlips({}); setFlipReset(value => value + 1); setSelection(null); window.getSelection()?.removeAllRanges(); }
+      if (event.key === 'Escape' && !modal) { setHandoff(null); setPullChoice(null); setCommentAction(null); setProjectPicker(false); ++sequence.current; setFlips({}); setFlipReset(value => value + 1); setSelection(null); window.getSelection()?.removeAllRanges(); }
       if ((event.ctrlKey || event.metaKey) && event.key === 'o') { event.preventDefault(); if (api && !busy) void openProject(); }
     }
     const up = (e: KeyboardEvent) => { if (e.key === 'Shift') setShift(false); };
@@ -603,6 +604,19 @@ export function App() {
   const selectedCommentIds = useMemo(() => new Set(selectedComments.map(comment => comment.id)), [selectedComments]);
   const updateComment = useCallback(async (id: string, body: string) => !!await perform('コメントを更新', () => api!.updateComment(id, body), p => { setProject(p); setNotice('コメントを更新しました'); }), [perform]);
   const removeComment = useCallback((id: string) => { void perform('コメントを削除', () => api!.removeComment(id), setProject); }, [perform]);
+  const pull = (mode?: PullMode) => {
+    setPullChoice(null);
+    void perform(mode === 'merge' ? 'マージ中' : mode === 'rebase' ? 'リベース中' : 'Pull 中', () => api!.pull(mode), r => {
+      setLog(r.output);
+      if (r.diverged) { setProject(r.project); setPullChoice(r.diverged); return; }
+      ++sequence.current;
+      reviewMarks.recordPull(r.project.root, r.changedSentences);
+      setProject(r.project);
+      setAssetVersion(value => value + 1);
+      setSelection(null);
+      setNotice(mode === 'merge' ? 'マージで取り込みました' : mode === 'rebase' ? 'リベースで取り込みました' : 'Pull が完了しました');
+    });
+  };
   const comments = useMemo(() => project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [], [project?.comments, commentFilter]);
 
   return <PreviewProvider project={project} language={language} assetVersion={assetVersion} fonts={fonts}><div className={`app${shift ? ' is-shifting' : ''}`} style={fontStyles}>
@@ -640,20 +654,19 @@ export function App() {
         <button className="quiet" disabled={!!busy || !api} onClick={() => void openProject()}><FolderOpen size={15} />開く</button>
         <button className="icon-button" title="GitHub からクローン" aria-label="GitHub からクローン" disabled={!!busy || !api} onClick={() => setModal('clone')}><Github size={17} /></button>
         <div className="divider" />
-        <button className="quiet" disabled={!project?.git.upstream || !!busy} onClick={() => void perform('Pull 中', () => api!.pull(), r => {
-          ++sequence.current;
-          reviewMarks.recordPull(r.project.root, r.changedSentences);
-          setProject(r.project);
-          setAssetVersion(value => value + 1);
-          setLog(r.output);
-          setSelection(null);
-          setNotice('Pull が完了しました');
-        })}><ArrowDown size={15} />Pull</button>
+        <button className="quiet" disabled={!project?.git.upstream || !!busy} onClick={() => pull()}><ArrowDown size={15} />Pull</button>
         <button className="button-dark" disabled={!project?.git.available || !!busy} onClick={showGit}><GitCommitHorizontal size={16} />Commit & Push{project && project.git.files.length > 0 && <span className="dark-count">{project.git.files.length}</span>}</button>
       </div>
     </header>
 
     {error && <div className="error-banner" role="alert"><span>{error}</span><button aria-label="エラーを閉じる" onClick={() => setError('')}><X size={16} /></button></div>}
+    {pullChoice && !busy && <div className="handoff-bar pull-choice" role="alert">
+      <GitBranch size={14} aria-hidden="true" />
+      <span className="handoff-summary"><strong>ローカルとリモートの履歴が分かれています</strong><small>未 Push {pullChoice.ahead} 件 · 未 Pull {pullChoice.behind} 件。競合した場合は取り込みを中止して元に戻します。</small></span>
+      <button className="button-outline" onClick={() => pull('merge')}>マージで取り込む</button>
+      <button className="button-outline" onClick={() => pull('rebase')}>リベースで取り込む</button>
+      <button className="icon-button" title="閉じる" aria-label="Pull の選択を閉じる" onClick={() => setPullChoice(null)}><X size={14} /></button>
+    </div>}
     {busy && <div className="busy-bar"><LoaderCircle className="spin" size={13} />{busy}…</div>}
     {notice && <div className="toast" role="status"><Check size={16} />{notice}</div>}
 

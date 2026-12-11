@@ -92,7 +92,10 @@ export interface CommentRequest {
   quote: string;
 }
 export interface OperationResult { project: Project; output: string }
-export type PullResult = OperationResult & { changedSentences?: Record<Language, string[]> };
+export const pullModes = ['ff', 'merge', 'rebase'] as const;
+/** ff: fast-forward only; merge: `merge --no-ff`; rebase: rebase local commits onto the upstream. */
+export type PullMode = typeof pullModes[number];
+export type PullResult = OperationResult & { changedSentences?: Record<Language, string[]>; diverged?: { ahead: number; behind: number } };
 export interface GitHubRepository { name: string; visibility: 'public' | 'private' | 'internal' }
 export type GitHubRepositories =
   | { status: 'ready'; account: string; repositories: GitHubRepository[] }
@@ -133,7 +136,7 @@ export interface DesktopAPI {
   removeComment(id: string): Promise<Project>;
   updateComment(id: string, body: string): Promise<Project>;
   build(language: Language): Promise<OperationResult>;
-  pull(): Promise<PullResult>;
+  pull(mode?: PullMode): Promise<PullResult>;
   commit(message: string, files: string[]): Promise<OperationResult>;
   push(): Promise<OperationResult>;
   diff(files: string[]): Promise<string>;

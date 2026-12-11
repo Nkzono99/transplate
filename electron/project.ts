@@ -6,7 +6,7 @@ import { gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { run } from './process';
 import { parse } from 'smol-toml';
-import type { Alignment, CommentRequest, FigureRequest, FigureAsset, Language, Project, PullResult, SelectionRequest, SelectionResult } from '../src/shared/types';
+import type { Alignment, CommentRequest, FigureRequest, FigureAsset, Language, Project, PullMode, PullResult, SelectionRequest, SelectionResult } from '../src/shared/types';
 import { commentBlocks, hash, inside, isReviewLine, matchSelection, portable, readManuscript } from './manuscript';
 import * as repository from './git';
 import { resolveSelection } from '../src/shared/review-selection';
@@ -314,12 +314,13 @@ export class ProjectService {
     return { project: await this.refresh(), output: output.slice(-20000) };
   }
 
-  async pull(): Promise<PullResult> {
+  async pull(mode?: PullMode): Promise<PullResult> {
     // Read the working tree again in case another editor committed changes since the last reload.
     // A missing or invalid manuscript may itself be repaired by the incoming commit.
     const before = await this.refresh(false).catch(() => undefined);
-    const output = await repository.pull(this.root);
+    const { output, diverged } = await repository.pull(this.root, mode);
     const project = await this.refresh();
+    if (diverged) return { project, output, diverged };
     const changedSentences = before && {
       ja: changedSentenceKeys(before.documents.ja, project.documents.ja),
       en: changedSentenceKeys(before.documents.en, project.documents.en),
