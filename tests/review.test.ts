@@ -165,7 +165,13 @@ test('plain comments remain separate and individually removable beside an existi
   const written = await readFile(file, 'utf8');
   assert.match(written, /^\uFEFF%> 既存の添削\r\n%\r\n%> \[selection\] 本研究では\r\n/);
   assert.match(written, /本文の一部\r\n%\r\n%> \[selection\] 後者を使うと\r\n/);
-  const removed = await service.removeComment(saved.comments[1].id);
+  const edited = await service.updateComment(saved.comments[1].id, '書き直した添削\n二行目');
+  assert.deepEqual(edited.comments.map(({ quote, body }) => ({ quote, body })).slice(1), [
+    { quote: '本研究では', body: '書き直した添削\n二行目' }, { quote: '後者を使うと', body: '次の添削' },
+  ]);
+  assert.match(await readFile(file, 'utf8'), /%> \[selection\] 本研究では\r\n%> 書き直した添削\r\n%> 二行目\r\n%\r\n/);
+  await assert.rejects(service.updateComment(edited.comments[0].id, 'unmanaged'), /編集できません/);
+  const removed = await service.removeComment(edited.comments[1].id);
   assert.deepEqual(removed.comments.map(comment => comment.body), ['既存の添削', '次の添削']);
   await service.removeComment(removed.comments[1].id);
   assert.equal(await readFile(file, 'utf8'), original);

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Send, Settings, Sparkles, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
@@ -13,7 +13,8 @@ import appIcon from './assets/app-icon.svg';
 import { TexContent } from './components/TexContent';
 import { SentenceText } from './components/SentenceText';
 import { ReaderBody, type SentenceFlips } from './components/ReaderBody';
-import { findCommentParagraph, indexCommentHighlights, selectParagraph } from './shared/review-selection';
+import { findCommentParagraph, indexCommentHighlights, selectParagraph, selectionComments } from './shared/review-selection';
+import { CommentCard } from './components/CommentCard';
 import { PreviewProvider } from './components/PreviewContext';
 import { readInteraction, mouseFlips, revealSentence, selectionContainsPoint, shortcut } from './shared/interaction';
 import { splitSentences } from './shared/sentences';
@@ -598,6 +599,10 @@ export function App() {
     ? handoff.section === 'all' ? readingSummary : readingSummary?.sections.get(handoff.section) : undefined;
   const handoffHeading = handoff && sections.find(heading => heading.id === handoff.section);
   const handoffFlags = handoffCount ? handoffCount.flagged + handoffCount.both : 0;
+  const selectedComments = useMemo(() => doc && project && selection?.source.language === language ? selectionComments(doc, project.comments, selection) : [], [doc, project, selection, language]);
+  const selectedCommentIds = useMemo(() => new Set(selectedComments.map(comment => comment.id)), [selectedComments]);
+  const updateComment = useCallback(async (id: string, body: string) => !!await perform('コメントを更新', () => api!.updateComment(id, body), p => { setProject(p); setNotice('コメントを更新しました'); }), [perform]);
+  const removeComment = useCallback((id: string) => { void perform('コメントを削除', () => api!.removeComment(id), setProject); }, [perform]);
   const comments = useMemo(() => project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [], [project?.comments, commentFilter]);
 
   return <PreviewProvider project={project} language={language} assetVersion={assetVersion} fonts={fonts}><div className={`app${shift ? ' is-shifting' : ''}`} style={fontStyles}>
@@ -729,22 +734,10 @@ export function App() {
           {sideTab === 'review' ? selection ? <div className="review-content"><div className="review-context"><div className="review-heading"><span>選択した文章</span><button className="icon-button" title="選択を閉じる" onClick={() => setSelection(null)}><X size={14} /></button></div><div className="source-quote"><span className="language-badge">{selection.source.language.toUpperCase()}</span><p className="manuscript-prose" lang={selection.source.language}>{selection.quote}</p></div><div className="source-location" title={selection.source.file}>{selection.source.file.split('/').at(-1)}:{selection.source.line}<button title="原稿の段落を表示" onClick={() => focusParagraph(selection.source)}><ArrowUpRight size={12} /></button></div>
               <div className="translation-heading"><span><Languages size={14} />{names[other]}の対応する文</span><span className={`match-badge ${selection.match}`}>{selection.match === 'confirmed' ? '確認済み' : selection.match === 'marker' ? '対応 ID' : selection.match === 'estimated' ? '推定対応' : '未対応'}</span></div>
               {selection.target ? <div className="translation-card manuscript-prose" lang={selection.target.language}><TexContent omitGraphics language={other} raw={selection.sentences.length ? selection.sentences.map(match => match.targetRaw).join(' ') : selection.target.raw} />{selection.sentences.some(match => match.estimated) && <small className="sentence-estimate">文の順序・長さからの推定対応</small>}</div> : <p className="muted empty-translation">対応する段落が見つかりません。</p>}
+              {selectedComments.length > 0 && <div className="selection-comments" aria-label="選択した文のコメント"><div className="selection-comments-heading"><MessageSquare size={13} />この文のコメント<span>{selectedComments.length}</span></div>
+                {selectedComments.map(c => <CommentCard key={c.id} comment={c} busy={!!busy} showQuote={selectedComments.length > 1} onUpdate={updateComment} onRemove={removeComment} />)}</div>}
               </div>{commentHost ? <div className="comment-detached"><button className="quiet" onClick={focusComment}><ArrowUpRight size={14} />別ウィンドウのコメント欄へ</button></div> : composer}
-            </div> : <div className="review-empty"><div className="empty-symbol"><Languages size={30} /><span>↔</span></div><h3>選んで、コメントする。</h3><p>ドラッグで文章を選択して、<br />「コメント」で添削できます。<br />本文の反転は不要です。</p><div className="shortcut-example"><span>JA</span><span>日本語を選ぶ</span><ChevronRight size={13} /><span>EN</span></div><div className="shortcut-example"><span>EN</span><span>英語を選ぶ</span><ChevronRight size={13} /><span>JA</span></div><small>左クリックで選択、右クリックで対訳。</small></div> : <div className="comments-content"><div className="comment-filters">{(['all', 'ja', 'en'] as const).map(l => <button key={l} className={commentFilter === l ? 'active' : ''} onClick={() => setCommentFilter(l)}>{l === 'all' ? 'すべて' : names[l]}</button>)}</div>{!comments.length && <div className="no-comments"><MessageSquare size={26} /><p>まだコメントはありません。</p></div>}{comments.map(c => (
-              <div className="comment-card" key={c.id}>
-                <button className="comment-jump" title="原稿の該当箇所を表示" disabled={!!busy} onClick={() => jumpToComment(c)}>
-                  <span className="comment-card-meta">
-                    <span className="language-badge">{c.language.toUpperCase()}</span>
-                    <span className="comment-filename" title={c.file}>{c.file.split('/').at(-1)}:{c.line}</span>
-                    <ArrowUpRight size={12} />
-                  </span>
-                  {c.quote && <span className="comment-quote">{c.quote}</span>}
-                  <span className="comment-body">{c.body}</span>
-                  <span className="saved-label"><Check size={11} />TeX に保存済み</span>
-                </button>
-                {c.managed && <button className="icon-button comment-delete" title="このコメントを削除" aria-label="このコメントを削除" disabled={!!busy} onClick={() => void perform('コメントを削除', () => api!.removeComment(c.id), setProject)}><Trash2 size={13} /></button>}
-              </div>
-            ))}</div>}
+            </div> : <div className="review-empty"><div className="empty-symbol"><Languages size={30} /><span>↔</span></div><h3>選んで、コメントする。</h3><p>ドラッグで文章を選択して、<br />「コメント」で添削できます。<br />本文の反転は不要です。</p><div className="shortcut-example"><span>JA</span><span>日本語を選ぶ</span><ChevronRight size={13} /><span>EN</span></div><div className="shortcut-example"><span>EN</span><span>英語を選ぶ</span><ChevronRight size={13} /><span>JA</span></div><small>左クリックで選択、右クリックで対訳。</small></div> : <div className="comments-content"><div className="comment-filters">{(['all', 'ja', 'en'] as const).map(l => <button key={l} className={commentFilter === l ? 'active' : ''} onClick={() => setCommentFilter(l)}>{l === 'all' ? 'すべて' : names[l]}</button>)}</div>{!comments.length && <div className="no-comments"><MessageSquare size={26} /><p>まだコメントはありません。</p></div>}{comments.map(c => <CommentCard key={c.id} comment={c} busy={!!busy} current={selectedCommentIds.has(c.id)} onJump={jumpToComment} onUpdate={updateComment} onRemove={removeComment} />)}</div>}
           <div className="review-panel-footer"><span className="path-dot" />ローカルの原稿を編集中</div>
         </aside>
       </main>

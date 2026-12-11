@@ -110,6 +110,18 @@ try {
   assert.equal(await sentence(1).evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
   await window.keyboard.press('ArrowUp');
   await sentence(0).and(window.locator('[data-selected="true"]')).waitFor();
+  // The selected sentence lists its comments, which can be edited in place.
+  const attached = window.getByLabel('選択した文のコメント', { exact: true });
+  await attached.getByText('境界条件を比較する目的を、冒頭で具体的に述べてください。', { exact: true }).waitFor();
+  await attached.locator('.comment-card').filter({ hasText: '冒頭で具体的に' }).getByRole('button', { name: 'このコメントを編集', exact: true }).click();
+  const editor = attached.getByLabel('コメントを編集', { exact: true });
+  await editor.fill('境界条件を比較する目的を、冒頭で述べてください。');
+  await editor.press('Control+Enter');
+  await editor.waitFor({ state: 'detached' });
+  await attached.locator('.comment-body').filter({ hasText: '境界条件を比較する目的を、冒頭で述べてください。' }).waitFor();
+  const edited = await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8');
+  assert.ok(edited.includes('%> 境界条件を比較する目的を、冒頭で述べてください。'), edited.slice(0, 600));
+  await sentence(0).click();
   await checkFloatingComment(sentence, reader);
   const japanese = await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8');
   assert.ok(japanese.includes('%> 境界条件を比較する目的を'));
@@ -178,6 +190,8 @@ async function checkReaderFonts(sentence) {
   await window.getByRole('button', { name: 'EN English', exact: true }).click();
   assert.match(await fontFamily(paper), /^Cambria[, ]/);
   await window.reload();
+  // Wait for the project to replace the start screen, whose settings button would otherwise take the click.
+  await paper.waitFor();
   await settingsButton.click();
   assert.equal(await english.inputValue(), 'cambria');
   assert.equal(await japanese.inputValue(), hasNoto ? 'noto-serif' : 'default');

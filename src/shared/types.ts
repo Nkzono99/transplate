@@ -131,6 +131,7 @@ export interface DesktopAPI {
   select(request: SelectionRequest): Promise<SelectionResult>;
   comment(request: CommentRequest): Promise<Project>;
   removeComment(id: string): Promise<Project>;
+  updateComment(id: string, body: string): Promise<Project>;
   build(language: Language): Promise<OperationResult>;
   pull(): Promise<PullResult>;
   commit(message: string, files: string[]): Promise<OperationResult>;

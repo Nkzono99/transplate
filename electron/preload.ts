@@ -36,6 +36,7 @@ const api: DesktopAPI = {
   select: request => ipcRenderer.invoke('review:select', request),
   comment: request => ipcRenderer.invoke('review:comment', request),
   removeComment: id => ipcRenderer.invoke('review:remove', id),
+  updateComment: (id, body) => ipcRenderer.invoke('review:update', id, body),
   build: language => ipcRenderer.invoke('project:build', language),
   pull: () => ipcRenderer.invoke('git:pull'),
   commit: (message, files) => ipcRenderer.invoke('git:commit', message, files),

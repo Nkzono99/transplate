@@ -197,9 +197,9 @@
 .comment-card { position: relative; }
 .comment-jump { display: block; width: 100%; text-align: start; white-space: normal; }
 .comment-card-meta { display: flex; align-items: center; gap: 5px; color: var(--theme-muted); }
-.comment-card:has(.comment-delete) .comment-card-meta { padding-right: 23px; }
+.comment-card:has(.comment-actions) .comment-card-meta { padding-right: 48px; }
 .comment-jump:hover .comment-card-meta { color: var(--theme-accent-text); }
-.comment-card .comment-delete { position: absolute; top: 11px; right: 11px; }
+.comment-card .comment-actions { position: absolute; top: 11px; right: 11px; display: flex; gap: 4px; }
 .reading-overview { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 5px 9px; margin: 0 0 8px; color: var(--theme-secondary); font-size: 10px; }
 .reading-context-menu { position: fixed; z-index: 45; width: 194px; padding: 4px; border: 1px solid var(--theme-border); border-radius: 7px; background: var(--theme-paper); box-shadow: 0 5px 18px color-mix(in srgb, var(--theme-fg) 14%, transparent); }
 .reading-context-menu button { width: 100%; justify-content: flex-start; color: var(--theme-secondary); padding: 9px; border-radius: 4px; font-size: 11px; }
@@ -286,3 +286,11 @@
 .modal .quick-comment > input:not([type=checkbox]) { flex: 1; width: auto; margin-top: 0; padding: 7px 9px; }
 .footer-status { display: flex; align-items: center; gap: 10px; }
 .document-footer .footer-flags { color: var(--theme-error); gap: 4px; font-variant-numeric: tabular-nums; }
+.comment-card[data-current] { border-color: var(--theme-purple); box-shadow: inset 3px 0 var(--theme-purple); }
+.comment-edit textarea { display: block; width: 100%; min-height: 76px; margin-top: 12px; padding: 8px; font-size: 12px; line-height: 1.7; }
+.comment-edit-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 7px; }
+.comment-edit-actions button { padding: 5px 10px; font-size: 11px; }
+.selection-comments { margin-top: 18px; }
+.selection-comments .comment-card { margin-bottom: 8px; padding: 11px 12px; }
+.selection-comments .comment-body { margin-top: 9px; }
+.selection-comments-heading { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; font-size: 10px; color: var(--theme-purple); }

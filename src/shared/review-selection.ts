@@ -105,6 +105,19 @@ export function indexCommentHighlights(doc: DocumentInfo, comments: ReviewCommen
   return { masks, pdfQuotes };
 }
 
+/** Comments on the selected sentences, using the same quote matching as the purple highlight. */
+export function selectionComments(doc: DocumentInfo, comments: ReviewComment[], selection: SelectionResult) {
+  const selected = new Set(selection.selectedIndices ?? []);
+  return comments.filter(comment => {
+    if (comment.language !== selection.source.language) return false;
+    const paragraph = findCommentParagraph(doc, comment);
+    if (paragraph?.id !== selection.source.id) return false;
+    if (!selected.size) return true;
+    const indices = quoteIndices(normalizedSentences(paragraph, doc.tex), comment.quote);
+    return !indices.length || indices.some(index => selected.has(index));
+  });
+}
+
 export function findCounterpart(source: Paragraph, other: Paragraph[], alignments: Alignment[]): Pick<SelectionResult, 'target' | 'match'> {
   const saved = alignments.find(a => (a.source === source.id && a.sourceHash === source.hash) || (a.target === source.id && a.targetHash === source.hash));
   if (saved) {

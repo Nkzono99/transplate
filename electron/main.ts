@@ -146,6 +146,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle('review:select', request => service.select(request));
   handle('review:comment', request => service.comment(request), true);
   handle('review:remove', id => service.removeComment(id), true);
+  handle('review:update', (id, body) => service.updateComment(id, body), true);
   handle('project:build', language => service.build(language), true);
   handle('git:pull', () => service.pull(), true);
   handle('git:commit', (message, files) => service.commit(message, files), true);

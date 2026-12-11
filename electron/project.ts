@@ -243,6 +243,26 @@ export class ProjectService {
     return this.refresh();
   }
 
+  /** Rewrites only the body lines, so the `[selection]` quote and the comment's place in the TeX stay as they were. */
+  async updateComment(id: string, body: string) {
+    if (typeof body !== 'string' || !body.trim() || body.length > 20_000 || body.includes('\0')) throw new Error('コメントは 1〜20,000 文字で入力してください。');
+    const project = await this.refresh(false);
+    const comment = project.comments.find(c => c.id === id && c.managed);
+    if (!comment) throw new Error('このコメントはアプリから編集できません。');
+    const content = await readFile(await inside(this.root, comment.file), 'utf8');
+    const { bom, parts } = splitSource(content);
+    const lines = parts.filter((_, index) => index % 2 === 0);
+    const block = commentBlocks(lines, comment.file, comment.language).find(entry => entry.comment.managed && entry.comment.id === id);
+    if (!block) throw new Error('コメントが更新されました。再読込してください。');
+    const first = block.comment.line - 1;
+    const bodyStart = /^\s*%>\s*\[selection\](?: |$)/.test(lines[first]) ? first + 1 : first;
+    const newline = parts[bodyStart * 2 - 1] ?? parts[bodyStart * 2 + 1] ?? '\n';
+    const replacement = body.trim().replace(/\r\n?/g, '\n').split('\n').map(line => `%> ${line}`);
+    parts.splice(bodyStart * 2, (block.end - bodyStart) * 2, ...replacement.flatMap(line => [line, newline]));
+    await this.atomicWrite(comment.file, bom + parts.join(''), hash(content));
+    return this.refresh();
+  }
+
   async align(sourceId: string, targetId: string) {
     const project = await this.refresh(false);
     const all = [...project.documents.ja.paragraphs, ...project.documents.en.paragraphs];
