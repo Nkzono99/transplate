@@ -34,3 +34,16 @@ test('a reading position follows shared labels when the translation splits parag
   assert.equal(selection.target?.id, 'en:1:0');
   assert.equal(selection.match, 'estimated');
 });
+
+test('a figure and a labelled section land at their edges, not in the text around them', () => {
+  const figure = (caption: string) => `\\begin{figure}\n\\includegraphics{zenith}\n\\caption{${caption}}\n\\label{fig:zenith}\n\\end{figure}`;
+  // The English reorders the subsections, so their numbers differ; only the labels say which is which.
+  const ja = document('ja', [['あ'.repeat(200), 'い'.repeat(150)], [figure('う'.repeat(300)), 'え'.repeat(100)]]);
+  const en = document('en', [['a'.repeat(900)], ['b'.repeat(400), 'c'.repeat(300), figure('d'.repeat(800)), 'e'.repeat(300)]]);
+  ja.headings[1].labels = ['sec:zenith']; ja.headings[1].number = '4.1';
+  en.headings[1].labels = ['sec:zenith']; en.headings[1].number = '4.3';
+  const project = { root: '', title: '', comments: [], alignments: [], git: {} as Project['git'], documents: { ja, en } } as Project;
+  assert.deepEqual(correspondingPosition(project, 'ja', 'ja:1:0', 0), { id: 'en:1:2', progress: 0 });
+  assert.deepEqual(correspondingPosition(project, 'en', 'en:1:3', 0), { id: 'ja:1:1', progress: 0 });
+  assert.equal(correspondingPosition(project, 'en', 'en:1:0', 0)?.id, 'ja:1:0');
+});

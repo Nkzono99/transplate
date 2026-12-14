@@ -25,26 +25,37 @@ function layout(paragraphs: Paragraph[], language: Language): Layout {
   return { paragraphs, start, index, weight, total };
 }
 
+const float = { start: /^\\begin\s*\{(?:figure|table)\*?\}/, end: /\\end\s*\{(?:figure|table)\*?\}$/ };
+
 /**
  * Tokens a translation keeps verbatim: labels, cross-references, citation keys and decimal numbers.
  * Only tokens that occur in a single paragraph are positions; repeated ones say nothing about where.
+ * A figure or table that is a paragraph of its own is tall for its text, so its label pins both of its edges,
+ * and a label on a heading line pins the start of the section.
  */
-function tokens(at: Layout) {
+function tokens(at: Layout, headings: ManuscriptHeading[] = []) {
   const found = new Map<string, number | null>();
+  const add = (token: string, position: number) => found.set(token, found.has(token) ? null : position);
   at.paragraphs.forEach((paragraph, index) => {
-    const seen = new Set<string>();
+    const seen = new Set<string>(), start = at.start.get(paragraph.id)!, raw = paragraph.raw.trim();
     const note = (token: string, offset: number) => {
       if (seen.has(token)) return;
       seen.add(token);
-      const position = at.start.get(paragraph.id)! + at.weight[index] * (offset / Math.max(1, paragraph.raw.length));
-      found.set(token, found.has(token) ? null : position);
+      add(token, start + at.weight[index] * (offset / Math.max(1, paragraph.raw.length)));
     };
     for (const match of paragraph.raw.matchAll(/\\(label|(?:eq|auto|c|C)?ref|cite\w*)\*?\s*(?:\[[^\]]*\]\s*)*\{([^}]+)\}/g)) {
       const kind = match[1] === 'label' ? 'label' : match[1].startsWith('cite') ? 'cite' : 'ref';
       for (const key of match[2].split(',')) if (key.trim()) note(`${kind}:${key.trim()}`, match.index);
     }
     for (const match of paragraph.raw.matchAll(/(?<![\w.])\d+\.\d+(?![\w.])/g)) note(`number:${match[0]}`, match.index);
+    const label = /\\label\s*\{([^}]+)\}/.exec(raw)?.[1].trim();
+    if (label && float.start.test(raw)) add(`float-start:${label}`, start);
+    if (label && float.end.test(raw)) add(`float-end:${label}`, start + at.weight[index]);
   });
+  for (const heading of headings) {
+    const start = heading.paragraphId ? at.start.get(heading.paragraphId) : undefined;
+    if (start !== undefined) for (const label of heading.labels ?? []) add(`label:${label}`, start);
+  }
   return found;
 }
 
@@ -112,8 +123,8 @@ function mapping(project: Project, from: Language): Mapping {
     const parent = key.split('|')[0], other = targetHeadings.keys.get(key);
     if (other && (key === 'abstract' || sourceHeadings.siblings.get(parent) === targetHeadings.siblings.get(parent))) add(source.start.get(id), target.start.get(other));
   }
-  const targetTokens = tokens(target);
-  for (const [token, position] of tokens(source)) {
+  const targetTokens = tokens(target, targetDoc.headings);
+  for (const [token, position] of tokens(source, sourceDoc.headings)) {
     const other = targetTokens.get(token);
     if (position !== null && other !== null && other !== undefined) add(position, other);
   }

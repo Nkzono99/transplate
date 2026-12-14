@@ -143,7 +143,9 @@ export async function readManuscript(root: string, main: string, language: Langu
       }
       if (title && heading) {
         flush(); section = readable(title.value);
-        currentHeading = { id: `${language}:heading:${headings.length}`, title: section, kind: heading[1], ...numbering.next(heading[1], !!heading[2]) };
+        // A label on the heading line names the section in both languages, whatever its number.
+        const labels = [...headingText.slice(title.end).matchAll(/\\label\s*\{([^}]+)\}/g)].map(match => match[1].trim());
+        currentHeading = { id: `${language}:heading:${headings.length}`, title: section, kind: heading[1], ...numbering.next(heading[1], !!heading[2]), ...(labels.length ? { labels } : {}) };
         headings.push(currentHeading); pendingHeadings.push(currentHeading); i = headingEnd; continue;
       }
       const input = /^\\(?:input|include)\{([^}]+)\}\s*$/.exec(line);

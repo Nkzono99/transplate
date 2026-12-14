@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { Resvg } from '@resvg/resvg-js';
 
 /**
@@ -43,7 +43,15 @@ function installable(): Plugin {
         background_color: '#F0F0F0', theme_color: '#F0F0F0',
         icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icon-512.png', sizes: '512x512', type: 'image/png' }],
       }, null, 2) });
-      const files = ['./', ...Object.keys(bundle).map(name => `./${name}`), './icon-180.png', './icon-192.png', './icon-512.png', './manifest.webmanifest'];
+      // PDF.js reads character maps, standard fonts and its image decoders from here (see pdf-runtime.ts).
+      const pdfAssets: string[] = [];
+      for (const folder of ['cmaps', 'standard_fonts', 'wasm']) for (const name of readdirSync(local(`./node_modules/pdfjs-dist/${folder}`))) {
+        const fileName = `pdf-assets/${folder}/${name}`;
+        this.emitFile({ type: 'asset', fileName, source: readFileSync(local(`./node_modules/pdfjs-dist/${folder}/${name}`)) });
+        pdfAssets.push(`./${fileName}`);
+      }
+      this.emitFile({ type: 'asset', fileName: 'pdf-assets/LICENSE', source: readFileSync(local('./node_modules/pdfjs-dist/LICENSE')) });
+      const files = ['./', ...Object.keys(bundle).map(name => `./${name}`), ...pdfAssets, './icon-180.png', './icon-192.png', './icon-512.png', './manifest.webmanifest'];
       const cache = `transplate-${version}-${Date.now().toString(36)}`;
       this.emitFile({ type: 'asset', fileName: 'sw.js', source: `const CACHE = ${JSON.stringify(cache)};
 const FILES = ${JSON.stringify([...new Set(files)])};
@@ -67,6 +75,13 @@ export default defineConfig({
   base: './',
   publicDir: false,
   plugins: [browserBackend(), react(), installable()],
+  resolve: {
+    // Safari lacks APIs the modern PDF.js build uses (Map.prototype.getOrInsertComputed); its legacy build carries them.
+    alias: [
+      { find: /^pdfjs-dist$/, replacement: local('./node_modules/pdfjs-dist/legacy/build/pdf.mjs') },
+      { find: /^pdfjs-dist\/build\/pdf\.worker\.min\.mjs/, replacement: local('./node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs') },
+    ],
+  },
   define: { 'import.meta.env.VITE_APP_VERSION': JSON.stringify(version) },
   server: { host: '127.0.0.1', port: 5174, strictPort: true, fs: { allow: [local('.')] } },
   preview: { host: '127.0.0.1', port: 4174, strictPort: true },

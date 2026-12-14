@@ -1,6 +1,7 @@
 // iPad/browser version: open a GitHub repository, review by touch, keep working offline, and Sync.
 // GitHub is replaced by an in-memory fake that serves the demo paper as a repository.
 import { webkit, devices } from 'playwright';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { preview } from 'vite';
 import { readdir, readFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
@@ -39,7 +40,13 @@ async function repositoryFiles(directory) {
   return files;
 }
 
-const fake = new FakeGitHub(await repositoryFiles('examples/demo-paper'));
+const files = await repositoryFiles('examples/demo-paper');
+// A PDF figure, drawn by PDF.js on the page.
+const figure = await PDFDocument.create();
+figure.addPage([300, 200]).drawText('Figure', { x: 40, y: 90, size: 40, font: await figure.embedFont(StandardFonts.Helvetica) });
+files.set('figures/plot.pdf', Buffer.from(await figure.save()));
+files.set('manuscript/sections/introduction.tex', Buffer.concat([files.get('manuscript/sections/introduction.tex'), Buffer.from('\n\\begin{figure}[t]\n\\centering\n\\includegraphics[width=0.6\\linewidth]{plot}\n\\caption{テスト図。}\n\\end{figure}\n')]));
+const fake = new FakeGitHub(files);
 let online = true;
 /** The fake answers on the app's origin under /__github; the app is pointed there through localStorage. */
 async function github(request, response) {
@@ -74,6 +81,8 @@ async function github(request, response) {
 const server = await preview({ configFile: 'vite.web.config.ts', preview: { port: 4174, strictPort: true }, plugins: [{ name: 'fake-github', configurePreviewServer(server) { server.middlewares.use('/__github', (request, response) => void github(request, response)); } }] });
 const browser = await webkit.launch();
 const context = await browser.newContext({ ...devices['iPad Pro 11 landscape'] });
+// iPadOS Safari lacks Map.prototype.getOrInsertComputed, which the modern PDF.js build needs; this WebKit has it.
+await context.addInitScript(() => { for (const type of [Map, WeakMap]) { delete type.prototype.getOrInsertComputed; delete type.prototype.getOrInsert; } });
 await context.addInitScript(() => localStorage.setItem('transplate.githubApi', '/__github'));
 const page = await context.newPage();
 const errors = [];
@@ -88,6 +97,11 @@ try {
   await page.getByRole('button', { name: 'ダウンロードして開く' }).tap();
   await page.locator('[data-paragraph]').first().waitFor();
   await page.getByRole('button', { name: '本文', exact: true }).tap();
+  // Figures are drawn from the repository on the device.
+  await page.locator('.embedded-figure').first().scrollIntoViewIfNeeded();
+  await page.locator('.embedded-figure canvas').first().waitFor();
+  assert.equal(await page.locator('.figure-error').count(), 0);
+  await page.locator('.document-scroll').evaluate(node => { node.scrollTop = 0; });
 
   // Review without a keyboard: select, flip, read, flag and comment from the toolbar.
   const toolbar = page.getByRole('toolbar', { name: '選択した文の操作' });
