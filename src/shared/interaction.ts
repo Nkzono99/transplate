@@ -7,8 +7,10 @@ export interface InteractionSettings {
   focus: string;
   flag: string;
   nextFlag: string;
+  /** Works anywhere in the window, like the focus key. */
+  sync: string;
 }
-export const defaultInteraction: InteractionSettings = { mouse: 'right-flip', keyboard: true, previous: 'ArrowUp', next: 'ArrowDown', flip: 'Tab', focus: 'Ctrl+Shift+KeyF', flag: 'KeyF', nextFlag: 'KeyN' };
+export const defaultInteraction: InteractionSettings = { mouse: 'right-flip', keyboard: true, previous: 'ArrowUp', next: 'ArrowDown', flip: 'Tab', focus: 'Ctrl+Shift+KeyF', flag: 'KeyF', nextFlag: 'KeyN', sync: 'F5' };
 export function readInteraction(raw: string | null): InteractionSettings {
   try {
     const value = JSON.parse(raw ?? '{}');
@@ -22,6 +24,8 @@ export function readInteraction(raw: string | null): InteractionSettings {
     if (assigned.has(result.flag)) result.flag = '';
     if (typeof value.nextFlag === 'string' && (value.nextFlag === '' || validShortcut(value.nextFlag))) result.nextFlag = value.nextFlag;
     if (assigned.has(result.nextFlag) || result.nextFlag === result.flag) result.nextFlag = '';
+    if (typeof value.sync === 'string' && (value.sync === '' || validShortcut(value.sync))) result.sync = value.sync;
+    if (result.sync && (assigned.has(result.sync) || [result.flag, result.nextFlag].includes(result.sync))) result.sync = '';
     return result;
   } catch { return defaultInteraction; }
 }

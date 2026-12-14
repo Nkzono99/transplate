@@ -38,3 +38,10 @@ test('quick comments keep their digit slots and the next-flag key yields to olde
   assert.equal(readInteraction('{"flip":"KeyN"}').nextFlag, '');
   assert.equal(readInteraction('{"flag":"KeyN"}').nextFlag, '');
 });
+
+test('Sync has its own key, F5 unless taken by another action', () => {
+  assert.equal(readInteraction('{}').sync, 'F5');
+  assert.equal(readInteraction('{"sync":"Ctrl+KeyS"}').sync, 'Ctrl+KeyS');
+  assert.equal(readInteraction('{"flip":"F5"}').sync, '');
+  assert.equal(readInteraction('{"sync":""}').sync, '');
+});

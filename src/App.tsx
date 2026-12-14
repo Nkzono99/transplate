@@ -17,7 +17,7 @@ import { ReaderBody, type SentenceFlips } from './components/ReaderBody';
 import { findCommentParagraph, indexCommentHighlights, selectParagraph, selectionComments } from './shared/review-selection';
 import { CommentCard } from './components/CommentCard';
 import { PreviewProvider } from './components/PreviewContext';
-import { readInteraction, mouseFlips, revealSentence, selectionContainsPoint, shortcut } from './shared/interaction';
+import { readInteraction, mouseFlips, revealSentence, selectionContainsPoint, shortcut, shortcutLabel } from './shared/interaction';
 import { splitSentences } from './shared/sentences';
 import { headingNumber } from './shared/float-labels';
 import { correspondingPosition } from './shared/reading-sync';
@@ -78,6 +78,8 @@ export function App() {
   const [syncRebase, setSyncRebase] = useState(() => localStorage.getItem('transplate.syncRebase') !== 'false');
   /** Set while Sync waits for the reader to choose merge or rebase; the push follows the chosen pull. */
   const syncing = useRef(false);
+  /** The Sync key handler outlives renders; it calls the current sync. */
+  const syncRef = useRef<() => Promise<void>>(async () => {});
   const [readingMode, setReadingMode] = useState(() => (localStorage.getItem('transplate.readingMode') ?? String(web)) === 'true');
   const [readingMenu, setReadingMenu] = useState<ReadingMenu | null>(null);
   const [quickComments, setQuickComments] = useState(() => readQuickComments(localStorage.getItem('transplate.quickComments')));
@@ -251,6 +253,11 @@ export function App() {
   }, []);
   useEffect(() => {
     function down(event: KeyboardEvent) {
+      if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && !modal && !showUpdates && interaction.sync && shortcut(event) === interaction.sync) {
+        event.preventDefault();
+        if (!event.repeat && currentView.current) void syncRef.current();
+        return;
+      }
       if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && !modal && !showUpdates && shortcut(event) === interaction.focus) {
         event.preventDefault(); if (event.repeat) return;
         if (selection && documentArea.current?.contains(document.activeElement)) focusComment();
@@ -266,7 +273,7 @@ export function App() {
     const blur = () => setShift(false);
     window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
-  }, [busy, perform, modal, showUpdates, interaction.focus, selection, focusComment, focusDocument]);
+  }, [busy, perform, modal, showUpdates, interaction.focus, interaction.sync, selection, focusComment, focusDocument]);
   useEffect(() => { if (phone && mode !== 'reader') setMode('reader'); }, [phone, mode]);
   useEffect(() => { setSheet('peek'); }, [selection?.source.id, selection?.selectedIndices?.join(',')]);
   useEffect(() => { if (!flagsCleared) return; const timer = setTimeout(() => setFlagsCleared(false), 850); return () => clearTimeout(timer); }, [flagsCleared]);
@@ -644,6 +651,7 @@ export function App() {
   }
 
   /** Commit reviewed files, bring in the remote, then push. Other changes are left to the Commit & Push dialog. */
+  syncRef.current = () => sync();
   async function sync() {
     if (!api || busy) return;
     syncing.current = false;
@@ -823,7 +831,7 @@ export function App() {
         <div className="divider" />
         {gitSync ? <>
           <button className="icon-button" title="コミットするファイルを選ぶ" aria-label="コミットするファイルを選ぶ" disabled={!project?.git.available || !!busy} onClick={() => showGit()}><GitCommitHorizontal size={16} /></button>
-          <button className="button-dark" disabled={!project?.git.available || !!busy} onClick={() => void sync()} title={project?.git.available ? `未 Push ${project.git.ahead} · 未 Pull ${project.git.behind} · 変更 ${project.git.files.length}` : undefined}><RefreshCw size={15} />Sync{project && project.git.files.length > 0 && <span className="dark-count">{project.git.files.length}</span>}</button>
+          <button className="button-dark" disabled={!project?.git.available || !!busy} onClick={() => void sync()} title={project?.git.available ? `Sync${interaction.sync ? `（${shortcutLabel(interaction.sync)}）` : ''} · 未 Push ${project.git.ahead} · 未 Pull ${project.git.behind} · 変更 ${project.git.files.length}` : undefined}><RefreshCw size={15} />Sync{project && project.git.files.length > 0 && <span className="dark-count">{project.git.files.length}</span>}</button>
         </> : <>
           <button className="quiet" disabled={!project?.git.upstream || !!busy} onClick={() => void pull()}><ArrowDown size={15} />Pull</button>
           <button className="button-dark" disabled={!project?.git.available || !!busy} onClick={() => showGit()}><GitCommitHorizontal size={16} />Commit & Push{project && project.git.files.length > 0 && <span className="dark-count">{project.git.files.length}</span>}</button>

@@ -774,7 +774,8 @@ async function checkSync() {
     await settings.getByRole('button', { name: '設定を閉じる' }).click();
   };
   await toggle(true);
-  await window.locator('.header-actions').getByRole('button', { name: /^Sync/ }).click();
+  // F5 runs Sync from anywhere in the window.
+  await window.keyboard.press('F5');
   await window.getByText('同期しました', { exact: true }).waitFor();
   assert.equal(git(['rev-list', '--merges', '--count', 'HEAD']).trim(), '0');
   assert.equal(git(['status', '--porcelain']).trim(), '');
