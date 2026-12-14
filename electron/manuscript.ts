@@ -8,6 +8,8 @@ import { listMarkers } from '../src/shared/tex-list';
 import { HeadingNumbering } from './heading-numbering';
 
 export const portable = (value: string) => value.replace(/\\/g, '/');
+/** Also runs in the browser build, which has no Buffer. */
+const base64url = (value: string) => new TextDecoder().decode(Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '=')), c => c.charCodeAt(0)));
 
 import { stripComment, readable } from '../src/shared/manuscript-text';
 export { stripComment, readable, normalize } from '../src/shared/manuscript-text';
@@ -48,7 +50,7 @@ export function commentBlocks(lines: string[], file: string, language: Language)
     }
     if (header) body.shift();
     const plainId = header && !legacy ? `review:${hash(JSON.stringify([language, file, first, lines.slice(first, end)]))}` : undefined;
-    const quote = legacy ? Buffer.from(legacy[2], 'base64url').toString('utf8') : header?.[1] ?? '';
+    const quote = legacy ? base64url(legacy[2]) : header?.[1] ?? '';
     blocks.push({
       start: i, end,
       comment: {

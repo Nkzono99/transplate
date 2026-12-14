@@ -102,5 +102,9 @@ export function useReviewMarks(project: Project | null, language: Language, onEr
     update(root, { ...entry, changes: decodeMarks(changed) });
   }
 
-  return { flags: flags[language], changes: changes[language], toggleFlag, clearFlags, recordPull };
+  function isFlagged(selection: SelectionResult | null) {
+    const selected = selection && selectedKeys(selection);
+    return !!selected && selected.keys.some(key => flags[language].has(key));
+  }
+  return { flags: flags[language], changes: changes[language], toggleFlag, isFlagged, clearFlags, recordPull };
 }

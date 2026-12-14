@@ -128,5 +128,11 @@ export function useReadingProgress(
     return changed;
   }
 
-  return { summary, readKeys, markRead, markUnread, resetSection, celebration: enabled && celebration?.root === root && celebration?.language === language ? celebration : undefined };
+  /** Whether every selected sentence is read; undefined when nothing readable is selected. */
+  function isRead(selection: SelectionResult | null) {
+    const selected = selectedKeys(selection);
+    return selected && selected.keys.every(key => readKeys.has(key));
+  }
+
+  return { summary, readKeys, markRead, markUnread, isRead, resetSection, celebration: enabled && celebration?.root === root && celebration?.language === language ? celebration : undefined };
 }

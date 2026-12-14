@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronUp, ListTree, Search, Repeat2, CircleCheck, CircleDashed, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand, PullMode } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
@@ -29,6 +29,10 @@ import { normalizeQuickComment, quickCommentSlot, readQuickComments } from './sh
 const PdfViewer = lazy(() => import('./components/PdfViewer').then(module => ({ default: module.PdfViewer })));
 
 const api = window.transplate;
+/** The iPad/browser version: GitHub repositories, no folders, no TeX build. */
+const web = api?.platform === 'web';
+/** Without a mouse and keyboard, a toolbar offers what keys and right-click do on the desktop. */
+const touch = web || matchMedia('(pointer: coarse)').matches;
 const names = { ja: '日本語', en: 'English' };
 const noHeadings: ManuscriptHeading[] = [];
 const noPositions: number[] = [];
@@ -64,12 +68,12 @@ export function App() {
   /** Commit & Push pushes right after committing unless the reader prefers to push separately. */
   const [pushAfterCommit, setPushAfterCommit] = useState(() => localStorage.getItem('transplate.pushAfterCommit') !== 'false');
   /** One Sync button in place of Pull and Commit & Push. */
-  const [gitSync, setGitSync] = useState(() => localStorage.getItem('transplate.gitSync') === 'true');
+  const [gitSync, setGitSync] = useState(() => (localStorage.getItem('transplate.gitSync') ?? String(web)) === 'true');
   /** Sync rebases a diverged history by itself; a conflict aborts it and restores the branch. */
   const [syncRebase, setSyncRebase] = useState(() => localStorage.getItem('transplate.syncRebase') !== 'false');
   /** Set while Sync waits for the reader to choose merge or rebase; the push follows the chosen pull. */
   const syncing = useRef(false);
-  const [readingMode, setReadingMode] = useState(() => localStorage.getItem('transplate.readingMode') === 'true');
+  const [readingMode, setReadingMode] = useState(() => (localStorage.getItem('transplate.readingMode') ?? String(web)) === 'true');
   const [readingMenu, setReadingMenu] = useState<ReadingMenu | null>(null);
   const [quickComments, setQuickComments] = useState(() => readQuickComments(localStorage.getItem('transplate.quickComments')));
   const [handoff, setHandoff] = useState<Handoff | null>(null);
@@ -116,6 +120,8 @@ export function App() {
   const [pdfCommand, setPdfCommand] = useState<PdfKeyboardCommand>();
   /** 0 while the find bar is closed; each Ctrl+F increments it to focus the input again. */
   const [find, setFind] = useState(0);
+  /** Narrow screens show the outline over the manuscript on request. */
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const focusDocument = useCallback(() => {
     if (commentHost && !document.hasFocus()) void api?.focusReviewWindow('document').catch(() => {});
     documentArea.current?.focus({ preventScroll: true });
@@ -243,7 +249,7 @@ export function App() {
       if (event.key === 'Shift') setShift(true);
       if (event.key === 'Escape' && !modal) { setHandoff(null); setPullChoice(null); syncing.current = false; setCommentAction(null); setProjectPicker(false); ++sequence.current; setFlips({}); setFlipReset(value => value + 1); setSelection(null); window.getSelection()?.removeAllRanges(); }
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && !modal && !showUpdates && currentView.current) { event.preventDefault(); setFind(value => value + 1); return; }
-      if ((event.ctrlKey || event.metaKey) && event.key === 'o') { event.preventDefault(); if (api && !busy) void openProject(); }
+      if ((event.ctrlKey || event.metaKey) && event.key === 'o' && !web) { event.preventDefault(); if (api && !busy) void openProject(); }
     }
     const up = (e: KeyboardEvent) => { if (e.key === 'Shift') setShift(false); };
     const blur = () => setShift(false);
@@ -485,17 +491,27 @@ export function App() {
     return result;
   }
 
+  function toggleSelectedFlag() {
+    if (!selection) return;
+    const flagged = reviewMarks.toggleFlag(selection);
+    if (flagged) markSentenceRead(selection);
+    const selected = selectedPositions();
+    if (flagged === false && flagPositions.length && flagPositions.every(position => selected.includes(position))) celebrateFlagsCleared();
+    else if (flagged !== undefined && mode === 'pdf' && pdf) setNotice(flagged ? 'あとで確認に追加しました。フラグは本文で表示されます。' : 'フラグを外しました');
+  }
+  /** Read and move on, as Space does; a read sentence goes back to unread, as Shift+Space does. */
+  function toggleSelectedRead() {
+    if (!selection) return;
+    if (reading.isRead(selection)) { const paragraphId = reading.markUnread(selection); if (paragraphId) cancelParagraphPulse(paragraphId); }
+    else if (markSentenceRead(selection)) void navigateSentence(1);
+  }
+
   function onDocumentKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (modal || showUpdates || event.nativeEvent.isComposing || (event.target as Element).closest('input,textarea,select,button,[contenteditable=true]')) return;
     const key = shortcut(event.nativeEvent);
     if (interaction.keyboard && key && key === interaction.flag && selection && !busy) {
       event.preventDefault();
-      if (event.repeat) return;
-      const flagged = reviewMarks.toggleFlag(selection);
-      if (flagged) markSentenceRead(selection);
-      const selected = selectedPositions();
-      if (flagged === false && flagPositions.length && flagPositions.every(position => selected.includes(position))) celebrateFlagsCleared();
-      else if (flagged !== undefined && mode === 'pdf' && pdf) setNotice(flagged ? 'あとで確認に追加しました。フラグは本文で表示されます。' : 'フラグを外しました');
+      if (!event.repeat) toggleSelectedFlag();
       return;
     }
     if (interaction.keyboard && key && key === interaction.nextFlag && !busy) {
@@ -587,7 +603,7 @@ export function App() {
     language={selection.source.language} busy={!!busy || !!modal || showUpdates} inputRef={selectionInput}
     onDraft={recordDraft} onSave={saveComment} presets={quickComments}
     onReturnToDocument={interaction.keyboard && !modal && !showUpdates ? focusDocument : undefined}
-    headingAction={!commentHost && api ? <button className="icon-button" title="別ウィンドウで開く" aria-label="添削コメントを別ウィンドウで開く" onClick={detachComment}><ArrowUpRight size={15} /></button> : undefined}
+    headingAction={!commentHost && api && !web ? <button className="icon-button" title="別ウィンドウで開く" aria-label="添削コメントを別ウィンドウで開く" onClick={detachComment}><ArrowUpRight size={15} /></button> : undefined}
   /> : null;
 
   async function commitPicked() {
@@ -640,7 +656,9 @@ export function App() {
   }
   async function finishSync(current: Project, committed: boolean) {
     syncing.current = false;
-    if (!current.git.remote || (current.git.upstream && !current.git.ahead)) { setNotice(committed ? 'コミットしました' : '同期済みです'); return; }
+    if (!current.git.remote) { setNotice(committed ? 'コミットしました' : '同期済みです'); return; }
+    // The browser version's commits are already on GitHub, so nothing is left to push.
+    if (current.git.upstream && !current.git.ahead) { setNotice(committed ? '同期しました' : '同期済みです'); return; }
     await perform('Push 中', () => api!.push(), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('同期しました'); });
   }
 
@@ -733,7 +751,7 @@ export function App() {
   };
   const comments = useMemo(() => project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [], [project?.comments, commentFilter]);
 
-  return <PreviewProvider project={project} language={language} assetVersion={assetVersion} fonts={fonts}><div className={`app${shift ? ' is-shifting' : ''}`} style={fontStyles}>
+  return <PreviewProvider project={project} language={language} assetVersion={assetVersion} fonts={fonts}><div className={`app${shift ? ' is-shifting' : ''}${touch ? ' is-touch' : ''}`} style={fontStyles}>
     <header className="app-header">
       <div className="brand"><span className="brand-symbol"><img src={appIcon} alt="" aria-hidden="true" /></span><span>transplate<span className="brand-period">.</span></span><span className="preview-tag">DESKTOP</span></div>
       <div className="project-switcher">
@@ -742,9 +760,10 @@ export function App() {
           <span className="branch-name" title={project.git.branch || 'Git 未接続'}>{project.git.branch || 'local'}</span>
           {project.git.available && <span className="git-distance" title={`未 Push ${project.git.ahead} · 未 Pull ${project.git.behind}`}>↑{project.git.ahead} ↓{project.git.behind}</span>}
         </> : <span>プロジェクトを選ぶ</span>}<ChevronDown size={13} /></button>
-        {projectPicker && <div className="project-menu"><div className="project-menu-title">論文プロジェクト</div>{recentProjects.map(recent => <button key={recent.root} disabled={!!busy} onClick={() => void activateProject(recent.root)}><span className="project-choice"><strong>{recent.title}</strong><small>{recent.root}</small></span>{project?.root === recent.root && <Check size={14} />}</button>)}<button className="project-menu-open" disabled={!!busy} onClick={() => void openProject()}><FolderOpen size={14} />別のプロジェクトを開く</button></div>}
+        {projectPicker && <div className="project-menu"><div className="project-menu-title">論文プロジェクト</div>{recentProjects.map(recent => <button key={recent.root} disabled={!!busy} onClick={() => void activateProject(recent.root)}><span className="project-choice"><strong>{recent.title}</strong><small>{recent.root}</small></span>{project?.root === recent.root && <Check size={14} />}</button>)}<button className="project-menu-open" disabled={!!busy} onClick={() => { if (web) { setProjectPicker(false); setModal('clone'); } else void openProject(); }}>{web ? <><Github size={14} />GitHub から開く</> : <><FolderOpen size={14} />別のプロジェクトを開く</>}</button></div>}
       </div>
       {project && <div className="header-reader-controls">
+        <button className="icon-button outline-toggle" title="目次" aria-label="目次" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(open => !open)}><ListTree size={16} /></button>
         <div className="view-toggle" role="group" aria-label="原稿の言語">
           {(['ja', 'en'] as const).map(l => (
             <button key={l} className={language === l ? 'active' : ''} aria-pressed={language === l} disabled={!!busy}
@@ -765,8 +784,9 @@ export function App() {
         </div>
       </div>}
       <div className="header-actions">
-        <button className="quiet" disabled={!!busy || !api} onClick={() => void openProject()}><FolderOpen size={15} />開く</button>
-        <button className="icon-button" title="GitHub からクローン" aria-label="GitHub からクローン" disabled={!!busy || !api} onClick={() => setModal('clone')}><Github size={17} /></button>
+        {touch && project && <button className="icon-button" title="原稿内を検索" aria-label="原稿内を検索" onClick={() => setFind(value => value + 1)}><Search size={16} /></button>}
+        {!web && <button className="quiet" disabled={!!busy || !api} onClick={() => void openProject()}><FolderOpen size={15} />開く</button>}
+        <button className="icon-button" title={web ? 'GitHub から開く' : 'GitHub からクローン'} aria-label={web ? 'GitHub から開く' : 'GitHub からクローン'} disabled={!!busy || !api} onClick={() => setModal('clone')}><Github size={17} /></button>
         <div className="divider" />
         {gitSync ? <>
           <button className="icon-button" title="コミットするファイルを選ぶ" aria-label="コミットするファイルを選ぶ" disabled={!project?.git.available || !!busy} onClick={() => showGit()}><GitCommitHorizontal size={16} /></button>
@@ -793,13 +813,13 @@ export function App() {
       <div className="welcome-label"><span className="path-dot" />A QUIETER WAY TO REVIEW</div>
       <h1>原稿を、<br />ふたつの言葉で読む。</h1>
       <p className="welcome-copy">数式も、文脈も、そのままに。<br />日本語と英語を行き来しながら、論文に言葉を添える。</p>
-      <div className="welcome-buttons"><button className="button-dark large" disabled={!api || !!busy} onClick={() => void openProject()}><FolderOpen size={18} />原稿フォルダーを開く<ArrowUpRight size={16} /></button><button className="button-outline large" disabled={!api || !!busy} onClick={() => setModal('clone')}><Github size={17} />GitHub からクローン</button></div>
+      <div className="welcome-buttons">{web ? <button className="button-dark large" disabled={!!busy} onClick={() => setModal('clone')}><Github size={18} />GitHub のリポジトリを開く<ArrowUpRight size={16} /></button> : <><button className="button-dark large" disabled={!api || !!busy} onClick={() => void openProject()}><FolderOpen size={18} />原稿フォルダーを開く<ArrowUpRight size={16} /></button><button className="button-outline large" disabled={!api || !!busy} onClick={() => setModal('clone')}><Github size={17} />GitHub からクローン</button></>}</div>
       {!api && <p className="browser-note">デスクトップアプリで利用できます。ターミナルで <code>npm run dev</code> を実行してください。</p>}
-      <div className="welcome-example"><div className="example-label"><span>日本語原稿</span><span>左クリックで選択 · 右クリックで反転</span></div><p>本研究では、<mark>境界条件が計算結果に与える影響</mark>を調べた。</p><div className="example-translation"><Languages size={17} /><div><small>ENGLISH · 対応する文章</small><p>We examine the effect of boundary conditions on the simulation results.</p></div></div><div className="example-foot"><MessageSquare size={14} />コメントは、いま読んでいる言語の TeX 原稿に。</div></div>
-      <button className="quiet" onClick={() => setShowUpdates(true)}><Settings size={14} />設定と更新</button><div className="welcome-bottom"><span>01 <strong>TeX をレンダリング</strong></span><span>02 <strong>右クリックで対訳を確認</strong></span><span>03 <strong>添削して Git へ</strong></span></div>
+      <div className="welcome-example"><div className="example-label"><span>日本語原稿</span><span>{touch ? 'タップで選択 · 下のボタンで反転' : '左クリックで選択 · 右クリックで反転'}</span></div><p>本研究では、<mark>境界条件が計算結果に与える影響</mark>を調べた。</p><div className="example-translation"><Languages size={17} /><div><small>ENGLISH · 対応する文章</small><p>We examine the effect of boundary conditions on the simulation results.</p></div></div><div className="example-foot"><MessageSquare size={14} />コメントは、いま読んでいる言語の TeX 原稿に。</div></div>
+      <button className="quiet" onClick={() => setShowUpdates(true)}><Settings size={14} />設定と更新</button><div className="welcome-bottom"><span>01 <strong>TeX をレンダリング</strong></span><span>02 <strong>{touch ? 'タップして対訳を確認' : '右クリックで対訳を確認'}</strong></span><span>03 <strong>添削して Git へ</strong></span></div>
     </main> : <>
-      <main className="workspace">
-        <aside className="sidebar">
+      <main className={`workspace${outlineOpen ? ' outline-open' : ''}`}>
+        <aside className="sidebar" onClick={event => { if ((event.target as Element).closest('.outline button')) setOutlineOpen(false); }}>
           <div className="sidebar-label">
             MANUSCRIPT
             <div className="sidebar-count">
@@ -838,10 +858,11 @@ export function App() {
           <div className="sidebar-bottom"><button className="quiet update-settings-button" onClick={() => setShowUpdates(true)}><Settings size={13} />設定と更新{updateState?.phase === 'downloaded' && <span className="path-dot" />}</button></div>
         </aside>
 
-        <section className="document-area">
+        <section className="document-area" onPointerDown={() => { if (outlineOpen) setOutlineOpen(false); }}>
           <div className="document-scroll" ref={documentArea} tabIndex={0} role="region" aria-label="原稿の選択操作" onKeyDown={onDocumentKeyDown} onScroll={() => setCommentAction(null)}>
-            {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}<button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button></div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} mouseMode={interaction.mouse} commentQuotes={commentHighlights?.pdfQuotes} keyboardCommand={pdfCommand?.data === pdf ? pdfCommand : undefined} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
-              {mode === 'pdf' && <div className="build-banner"><FileText size={19} /><div><strong>まだ PDF がありません</strong><span>現在は本文プレビューです。TeX をビルドすると組版された PDF を表示します。</span></div><button className="button-outline" disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を作成しました'); })}>TeX をビルド</button></div>}
+            {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}{!web && <button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button>}</div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} mouseMode={interaction.mouse} commentQuotes={commentHighlights?.pdfQuotes} keyboardCommand={pdfCommand?.data === pdf ? pdfCommand : undefined} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
+              {mode === 'pdf' && web && <div className="build-banner"><FileText size={19} /><div><strong>PDF がありません</strong><span>現在は本文プレビューです。PC でビルドした PDF をリポジトリに含めると、ここで表示できます。</span></div></div>}
+              {mode === 'pdf' && !web && <div className="build-banner"><FileText size={19} /><div><strong>まだ PDF がありません</strong><span>現在は本文プレビューです。TeX をビルドすると組版された PDF を表示します。</span></div><button className="button-outline" disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を作成しました'); })}>TeX をビルド</button></div>}
               <article className={`paper ${mode === 'tex' ? 'source-paper' : 'manuscript-prose'}`} lang={language} style={{ '--reader-scale': zoom } as React.CSSProperties}
                 onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect} onContextMenu={event => { if (interaction.mouse !== 'shift-flip' && onReaderSelect(event, true)) { event.preventDefault(); event.stopPropagation(); } }}>
                 <div className="paper-eyebrow">{language === 'ja' ? '日本語原稿' : 'ENGLISH MANUSCRIPT'}<span>{mode === 'tex' ? 'TEX SOURCE' : 'READING VIEW'}</span></div><h1>{project.title}</h1><div className="paper-rule" />
@@ -850,6 +871,18 @@ export function App() {
               </article>
             </>}
           </div>
+          {touch && <div className="touch-toolbar" role="toolbar" aria-label="選択した文の操作">
+            <button aria-label="前の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(-1)}><ChevronUp size={18} /></button>
+            <button aria-label="次の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(1)}><ChevronDown size={18} /></button>
+            <span className="touch-divider" />
+            <button disabled={!selection || !!busy} onClick={() => void navigateSentence(0, true)}><Repeat2 size={17} /><span>反転</span></button>
+            {readingMode && mode !== 'tex' && <button disabled={!selection || !!busy} aria-pressed={!!selection && !!reading.isRead(selection)} onClick={toggleSelectedRead}>
+              {selection && reading.isRead(selection) ? <><CircleDashed size={17} /><span>未読に戻す</span></> : <><CircleCheck size={17} /><span>既読にして次へ</span></>}</button>}
+            <button disabled={!selection || !!busy} aria-pressed={!!selection && reviewMarks.isFlagged(selection)} onClick={toggleSelectedFlag}><Flag size={16} /><span>{selection && reviewMarks.isFlagged(selection) ? 'フラグを外す' : 'フラグ'}</span></button>
+            <button disabled={!selection} onClick={focusComment}><MessageSquare size={16} /><span>コメント</span></button>
+            <span className="touch-divider" />
+            <button aria-label="次のフラグへ" title="次のフラグへ" disabled={!flagPositions.length || !!busy} onClick={() => void goToFlag()}><Flag size={14} /><ChevronDown size={14} /></button>
+          </div>}
           {find > 0 && <FindBar scroller={documentArea} focusRequest={find} onClose={() => { setFind(0); focusDocument(); }} />}
           {handoff && handoffCount && <div className="handoff-bar" role="status">
             <Check size={14} aria-hidden="true" />
@@ -859,7 +892,7 @@ export function App() {
               : <button className="button-dark" disabled={!project.git.available || !!busy} onClick={() => { setHandoff(null); if (gitSync) void sync(); else showGit(); }}>{gitSync ? <><RefreshCw size={14} />Sync</> : <><GitCommitHorizontal size={14} />Commit & Push</>}</button>}
             <button className="icon-button" title="閉じる" aria-label="読了の案内を閉じる" onClick={() => { setHandoff(null); focusDocument(); }}><X size={14} /></button>
           </div>}
-          <footer className="document-footer"><span><Circle size={7} fill="currentColor" />{mode === 'pdf' && pdf ? 'PDF' : mode === 'tex' ? 'TeX ソース' : '本文プレビュー'}</span><span className="footer-status">{paragraphs.length} 段落 · {names[language]}{flagPositions.length > 0 && <button className="footer-flags" title="次のフラグへ移動" disabled={!!busy} onClick={() => { focusDocument(); void goToFlag(); }}><Flag size={10} />フラグ残り {flagPositions.length} 文</button>}</span><button disabled={!paragraphs.length || !!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setMode('pdf'); setNotice('PDF を更新しました'); })}><RefreshCw size={12} />ビルド</button></footer>
+          <footer className="document-footer"><span><Circle size={7} fill="currentColor" />{mode === 'pdf' && pdf ? 'PDF' : mode === 'tex' ? 'TeX ソース' : '本文プレビュー'}</span><span className="footer-status">{paragraphs.length} 段落 · {names[language]}{flagPositions.length > 0 && <button className="footer-flags" title="次のフラグへ移動" disabled={!!busy} onClick={() => { focusDocument(); void goToFlag(); }}><Flag size={10} />フラグ残り {flagPositions.length} 文</button>}</span>{!web && <button disabled={!paragraphs.length || !!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setMode('pdf'); setNotice('PDF を更新しました'); })}><RefreshCw size={12} />ビルド</button>}</footer>
         </section>
 
         <aside className="review-panel">
@@ -870,7 +903,7 @@ export function App() {
               {selectedComments.length > 0 && <div className="selection-comments" aria-label="選択した文のコメント"><div className="selection-comments-heading"><MessageSquare size={13} />この文のコメント<span>{selectedComments.length}</span></div>
                 {selectedComments.map(c => <CommentCard key={c.id} comment={c} busy={!!busy} showQuote={selectedComments.length > 1} onUpdate={updateComment} onRemove={removeComment} />)}</div>}
               </div>{commentHost ? <div className="comment-detached"><button className="quiet" onClick={focusComment}><ArrowUpRight size={14} />別ウィンドウのコメント欄へ</button></div> : composer}
-            </div> : <div className="review-empty"><div className="empty-symbol"><Languages size={30} /><span>↔</span></div><h3>選んで、コメントする。</h3><p>ドラッグで文章を選択して、<br />「コメント」で添削できます。<br />本文の反転は不要です。</p><div className="shortcut-example"><span>JA</span><span>日本語を選ぶ</span><ChevronRight size={13} /><span>EN</span></div><div className="shortcut-example"><span>EN</span><span>英語を選ぶ</span><ChevronRight size={13} /><span>JA</span></div><small>左クリックで選択、右クリックで対訳。</small></div> : <div className="comments-content"><div className="comment-filters">{(['all', 'ja', 'en'] as const).map(l => <button key={l} className={commentFilter === l ? 'active' : ''} onClick={() => setCommentFilter(l)}>{l === 'all' ? 'すべて' : names[l]}</button>)}</div>{!comments.length && <div className="no-comments"><MessageSquare size={26} /><p>まだコメントはありません。</p></div>}{comments.map(c => <CommentCard key={c.id} comment={c} busy={!!busy} current={selectedCommentIds.has(c.id)} onJump={jumpToComment} onUpdate={updateComment} onRemove={removeComment} />)}</div>}
+            </div> : <div className="review-empty"><div className="empty-symbol"><Languages size={30} /><span>↔</span></div><h3>選んで、コメントする。</h3><p>{touch ? <>文をタップして選び、<br />下のボタンで反転・既読・フラグ・<br />コメントができます。</> : <>ドラッグで文章を選択して、<br />「コメント」で添削できます。<br />本文の反転は不要です。</>}</p><div className="shortcut-example"><span>JA</span><span>日本語を選ぶ</span><ChevronRight size={13} /><span>EN</span></div><div className="shortcut-example"><span>EN</span><span>英語を選ぶ</span><ChevronRight size={13} /><span>JA</span></div><small>{touch ? 'タップで選択、下のボタンで対訳。' : '左クリックで選択、右クリックで対訳。'}</small></div> : <div className="comments-content"><div className="comment-filters">{(['all', 'ja', 'en'] as const).map(l => <button key={l} className={commentFilter === l ? 'active' : ''} onClick={() => setCommentFilter(l)}>{l === 'all' ? 'すべて' : names[l]}</button>)}</div>{!comments.length && <div className="no-comments"><MessageSquare size={26} /><p>まだコメントはありません。</p></div>}{comments.map(c => <CommentCard key={c.id} comment={c} busy={!!busy} current={selectedCommentIds.has(c.id)} onJump={jumpToComment} onUpdate={updateComment} onRemove={removeComment} />)}</div>}
           <div className="review-panel-footer"><span className="path-dot" />ローカルの原稿を編集中</div>
         </aside>
       </main>
@@ -894,9 +927,9 @@ export function App() {
       setReadingMenu(null);
     }}>この章・節を未読に戻す</button></div>}
     {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} interaction={interaction} onInteractionChange={setInteraction} fonts={fonts} onFontChange={setFonts} quickComments={quickComments} onQuickCommentsChange={setQuickComments} gitSync={gitSync} onGitSyncChange={setGitSync} syncRebase={syncRebase} onSyncRebaseChange={setSyncRebase} pushAfterCommit={pushAfterCommit} onPushAfterCommitChange={setPushAfterCommit} readingMode={readingMode} onReadingModeChange={enabled => { setReadingMode(enabled); if (enabled) setMode('reader'); }} />}
-    {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setModal(null); }}><section className={`modal ${modal === 'git' ? 'git-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'clone' ? 'GitHub からクローン' : modal === 'git' ? 'Commit & Push' : '実行ログ'}><div className="modal-heading"><h2>{modal === 'clone' ? <><Github size={20} />GitHub からクローン</> : modal === 'git' ? <><GitCommitHorizontal size={21} />Commit & Push</> : '実行ログ'}</h2><button className="icon-button" aria-label="閉じる" disabled={!!busy} onClick={() => setModal(null)}><X size={18} /></button></div>
+    {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setModal(null); }}><section className={`modal ${modal === 'git' ? 'git-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'clone' ? (web ? 'GitHub から開く' : 'GitHub からクローン') : modal === 'git' ? 'Commit & Push' : '実行ログ'}><div className="modal-heading"><h2>{modal === 'clone' ? <><Github size={20} />{web ? 'GitHub から開く' : 'GitHub からクローン'}</> : modal === 'git' ? <><GitCommitHorizontal size={21} />Commit & Push</> : '実行ログ'}</h2><button className="icon-button" aria-label="閉じる" disabled={!!busy} onClick={() => setModal(null)}><X size={18} /></button></div>
       {modal === 'clone' && api ? <CloneForm api={api} busy={!!busy} url={cloneURL} onURLChange={setCloneURL} onClone={request => {
-        void perform('クローン中', () => api.clone(request), p => { if (p) { rememberView(); displayProject(p); } });
+        void perform(web ? 'ダウンロード中' : 'クローン中', () => api.clone(request), p => { if (p) { rememberView(); displayProject(p); } });
       }} /> : modal === 'log' ? <pre className="log-output">{log || 'まだ実行ログはありません。'}</pre> : project && <><div className="git-summary"><GitBranch size={14} />{project.git.branch}<span>↑{project.git.ahead} 未 Push · ↓{project.git.behind}</span></div><p className="small muted">コミットするファイルを選択してください。添削のある原稿と、保存した対応情報が初期選択されます。</p><div className="file-list">{project.git.files.length ? project.git.files.map(f => <label key={f.path}><input type="checkbox" checked={pickedFiles.includes(f.path)} onChange={e => { setPickedFiles(current => e.target.checked ? [...current, f.path] : current.filter(p => p !== f.path)); setDiff(''); }} /><code>{f.status}</code><span>{f.path}</span></label>) : <div className="clean-tree"><Check size={16} />変更はすべてコミット済みです。</div>}</div><button className="quiet" disabled={!pickedFiles.length || !!busy} onClick={() => void perform('差分を取得', () => api!.diff(pickedFiles), setDiff)}><Code2 size={14} />選択ファイルの差分を見る</button>{diff && <pre className="diff-output">{diff}</pre>}<label>コミットメッセージ<input value={message} onChange={e => setMessage(e.target.value)} /></label><div className="git-buttons"><label className="git-push-option"><input type="checkbox" checked={pushAfterCommit} disabled={!!busy} onChange={event => setPushAfterCommit(event.target.checked)} />コミット後に続けて Push する</label><button className={pushAfterCommit && project.git.remote ? 'button-dark' : 'button-outline'} disabled={!pickedFiles.length || !message.trim() || !!busy} onClick={() => void commitPicked()}><GitCommitHorizontal size={15} />{pushAfterCommit && project.git.remote ? 'Commit & Push' : 'Commit'}</button><button className={pushAfterCommit && project.git.remote ? 'button-outline' : 'button-dark'} disabled={!project.git.remote || !!busy} onClick={() => void perform('Push 中', () => api!.push(), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('Push が完了しました'); })}><ArrowUp size={15} />Push{project.git.ahead > 0 && ` (${project.git.ahead})`}</button></div><div className="remote-label">{project.git.remote || 'リモートが未設定です。Git で origin を設定してください。'}</div></>}
     </section></div>}
     {commentAction && <button className="selection-comment-action" style={{ left: commentAction.x, top: commentAction.y }} onMouseDown={event => event.preventDefault()} onClick={() => void beginComment(commentAction.request)}><MessageSquare size={14} />コメント</button>}

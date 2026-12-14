@@ -1,0 +1,134 @@
+import { merge } from 'node-diff3';
+import type { GitStatus, PullMode } from '../shared/types';
+import * as github from './github';
+import { saveFiles, type CheckoutMeta, type FileRecord } from './store';
+import { equal, workingCopy, type WorkingCopy } from './vfs';
+
+/**
+ * Git for the browser version, in place of electron/git.ts. Commits go straight to GitHub, so nothing is ever
+ * ahead; remote changes are brought in under local edits by a three-way merge of each file, as a rebase would.
+ * A conflict leaves everything as it was.
+ */
+const largest = 60_000_000;
+const text = new TextDecoder('utf-8', { fatal: true });
+
+async function download(owner: string, repo: string, entries: github.TreeEntry[], onProgress?: (done: number, total: number) => void) {
+  const result = new Map<string, Uint8Array | undefined>();
+  let next = 0, done = 0;
+  async function worker() {
+    while (next < entries.length) {
+      const entry = entries[next++];
+      result.set(entry.path, (entry.size ?? 0) > largest ? undefined : await github.blob(owner, repo, entry.sha));
+      onProgress?.(++done, entries.length);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(6, entries.length) }, worker));
+  return result;
+}
+
+export function rootOf(owner: string, repo: string) { return `/github/${owner}/${repo}`; }
+
+/** Downloads a branch for offline use. */
+export async function clone(owner: string, repo: string, onProgress?: (done: number, total: number) => void): Promise<CheckoutMeta> {
+  const branch = await github.defaultBranch(owner, repo);
+  const commit = await github.head(owner, repo, branch), tree = await github.commitTree(owner, repo, commit);
+  const entries = await github.tree(owner, repo, tree);
+  const data = await download(owner, repo, entries, onProgress);
+  const meta: CheckoutMeta = { root: rootOf(owner, repo), owner, repo, branch, commit, tree, remoteHead: commit, title: repo, lastOpened: Date.now(), fetchedAt: Date.now() };
+  await saveFiles(meta.root, entries.map(entry => [entry.path, { base: data.get(entry.path), baseSha: entry.sha }]), meta);
+  return meta;
+}
+
+/** Local edits merged onto the remote version of a file; undefined when they conflict. */
+export function mergeFile(base: Uint8Array | undefined, local: Uint8Array, remote: Uint8Array) {
+  if (equal(local, remote)) return remote;
+  if (!base) return;
+  try {
+    const lines = (data: Uint8Array) => text.decode(data).split(/(?<=\n)/);
+    const merged = merge(lines(local), lines(base), lines(remote), { excludeFalseConflicts: true });
+    return merged.conflict ? undefined : new TextEncoder().encode(merged.result.join(''));
+  } catch { return; }
+}
+
+/** Brings the branch's remote head into the working copy. */
+async function integrate(copy: WorkingCopy) {
+  const { owner, repo, branch, root } = copy.meta;
+  const remote = await github.head(owner, repo, branch);
+  if (remote === copy.meta.commit) {
+    copy.meta = { ...copy.meta, remoteHead: remote, fetchedAt: Date.now() };
+    await saveFiles(root, [], copy.meta);
+    return { output: 'Already up to date.\n', changed: [] as string[] };
+  }
+  const tree = await github.commitTree(owner, repo, remote);
+  const entries = await github.tree(owner, repo, tree);
+  const incoming = entries.filter(entry => copy.files.get(entry.path)?.baseSha !== entry.sha);
+  const data = await download(owner, repo, incoming);
+  const updates = new Map<string, FileRecord | undefined>(), conflicts: string[] = [];
+  for (const entry of incoming) {
+    const record = copy.files.get(entry.path), remoteData = data.get(entry.path);
+    const next: FileRecord = { base: remoteData, baseSha: entry.sha };
+    if (record?.work !== undefined) {
+      const merged = record.work && remoteData ? mergeFile(record.base, record.work, remoteData) : undefined;
+      if (!merged) { conflicts.push(entry.path); continue; }
+      if (!equal(merged, remoteData!)) { next.work = merged; next.modified = Date.now(); }
+    }
+    updates.set(entry.path, next);
+  }
+  const present = new Set(entries.map(entry => entry.path));
+  for (const [path, record] of copy.files) {
+    if (!record.baseSha || present.has(path)) continue;
+    if (record.work) conflicts.push(path);
+    else updates.set(path, undefined);
+  }
+  if (conflicts.length) throw new Error(`リモートの変更と競合したため取り込みを中止し、元の状態に戻しました。競合したファイル: ${conflicts.slice(0, 5).join(', ')}。PC の Git クライアントで解消してください。`);
+  copy.meta = { ...copy.meta, commit: remote, tree, remoteHead: remote, fetchedAt: Date.now() };
+  for (const [path, record] of updates) record ? copy.files.set(path, record) : copy.files.delete(path);
+  await saveFiles(root, updates, copy.meta);
+  return { output: `Updated to ${remote.slice(0, 7)}: ${updates.size} files\n`, changed: [...updates.keys()] };
+}
+
+export async function status(root: string): Promise<GitStatus> {
+  const copy = workingCopy(root), { owner, repo, branch, commit, remoteHead } = copy.meta;
+  return { available: true, branch, upstream: `origin/${branch}`, remote: `https://github.com/${owner}/${repo}`, ahead: 0, behind: remoteHead && remoteHead !== commit ? 1 : 0, files: copy.changes() };
+}
+
+export async function pull(root: string, _mode?: PullMode): Promise<{ output: string; diverged?: { ahead: number; behind: number } }> {
+  return { output: (await integrate(workingCopy(root))).output };
+}
+
+export async function commit(root: string, message: string, files: string[], retried = false): Promise<string> {
+  if (!message.trim()) throw new Error('コミットメッセージを入力してください。');
+  if (message.length > 4000) throw new Error('コミットメッセージが長すぎます。');
+  const copy = workingCopy(root);
+  const selected = [...new Set(files)];
+  const changed = new Set(copy.changes().map(change => change.path));
+  if (!selected.length || selected.some(file => !changed.has(file))) throw new Error('変更ファイルを選び直してください。');
+  // Commit on top of the remote head, as Sync's rebase does.
+  await integrate(copy);
+  const { owner, repo, branch } = copy.meta;
+  const entries = await Promise.all(selected.map(async path => {
+    const work = copy.files.get(path)?.work;
+    return { path, mode: '100644', type: 'blob' as const, sha: work ? await github.createBlob(owner, repo, work) : null };
+  }));
+  const tree = await github.createTree(owner, repo, copy.meta.tree, entries);
+  const sha = await github.createCommit(owner, repo, message.trim(), tree, copy.meta.commit);
+  try { await github.updateBranch(owner, repo, branch, sha); }
+  catch (error) {
+    // Someone pushed between the merge and the update: take their commit in and try once more.
+    if (error instanceof github.GitHubError && error.status === 422 && !retried) return commit(root, message, files, true);
+    throw error;
+  }
+  const updates = new Map<string, FileRecord | undefined>();
+  for (const entry of entries) {
+    const record = copy.files.get(entry.path)!;
+    updates.set(entry.path, entry.sha ? { base: record.work!, baseSha: entry.sha } : undefined);
+  }
+  copy.meta = { ...copy.meta, commit: sha, tree, remoteHead: sha, fetchedAt: Date.now() };
+  for (const [path, record] of updates) record ? copy.files.set(path, record) : copy.files.delete(path);
+  await saveFiles(root, updates, copy.meta);
+  return `[${branch} ${sha.slice(0, 7)}] ${message.trim()}\n ${entries.length} file(s) changed\n`;
+}
+
+/** Commits are already on GitHub. */
+export async function push(_root: string) { return 'Everything up-to-date\n'; }
+export async function git(): Promise<string> { throw new Error('ブラウザ版では git コマンドを使えません。'); }

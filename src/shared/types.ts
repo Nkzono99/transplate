@@ -111,6 +111,10 @@ export interface UpdateState {
   message?: string;
 }
 export interface DesktopAPI {
+  /** 'web' is the iPad/browser version: GitHub instead of folders, no TeX build, no update installer. */
+  platform?: 'desktop' | 'web';
+  /** Browser version: stores the GitHub token used for the repository list, downloads and commits. */
+  githubToken?(token: string): Promise<void>;
   updates(): Promise<UpdateState>;
   updateBackground(enabled: boolean): Promise<UpdateState>;
   checkUpdate(): Promise<void>;

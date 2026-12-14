@@ -181,7 +181,7 @@ export class ProjectService {
     const name = pdf.replace(/\.pdf$/i, '.synctex.gz');
     if (!await exists(path.join(this.root, name))) return undefined;
     const compressed = await readFile(await inside(this.root, name));
-    const raw = (await promisify(gunzip)(compressed, { maxOutputLength: 100_000_000 })).toString('utf8');
+    const raw = new TextDecoder().decode(await promisify(gunzip)(compressed, { maxOutputLength: 100_000_000 }));
     const inputs = new Map<string, string>();
     const matched = new Set<string>();
     let currentPage = 0;

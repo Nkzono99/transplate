@@ -108,6 +108,13 @@ export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSele
       toggle: { checked: state?.background ?? false, disabled: !state || saving || !api, onChange: enabled => void run(() => api!.updateBackground(enabled)) } },
   ];
 
+  // The browser version is updated by reloading, and its commits are pushed at once.
+  if (api?.platform === 'web') {
+    const hidden = new Set(['update-background', 'push-after-commit', 'sync-rebase']);
+    items.splice(0, items.length, ...items.filter(item => !hidden.has(item.id)).map(item => item.id !== 'update-status' ? item : { ...item,
+      control: <div className="update-status" role="status"><p className="update-version">Transplate <strong>{state?.version ?? '…'}</strong><span>iPad・ブラウザ版</span></p>
+        <p>新しい版は、電波のあるときにアプリを開き直すと読み込みます。原稿とコメントはこの端末に保存しています。</p></div> }));
+  }
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shown = useMemo(() => words.length ? items.filter(item => {
     const text = `${item.title} ${item.description ?? ''} ${item.keywords ?? ''} ${sections.find(section => section.id === item.section)!.label}`.toLowerCase();
