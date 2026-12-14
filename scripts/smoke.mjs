@@ -197,8 +197,8 @@ async function checkReaderFonts(sentence) {
   const settings = window.getByRole('dialog', { name: '設定と更新' });
   const settingsButton = window.getByRole('button', { name: '設定と更新', exact: true });
   await settingsButton.click();
-  const japanese = settings.getByLabel('日本語の本文フォント');
-  const english = settings.getByLabel('英語の本文フォント');
+  const japanese = settings.getByLabel('日本語の本文フォント', { exact: true });
+  const english = settings.getByLabel('英語の本文フォント', { exact: true });
   await english.selectOption('cambria');
   assert.equal(await fontFamily(paper), original);
   assert.match(await fontFamily(flipped), /^Cambria[, ]/);

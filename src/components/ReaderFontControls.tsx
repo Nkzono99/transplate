@@ -26,21 +26,16 @@ function detectInstalledFonts() {
   return installed;
 }
 
-export function ReaderFontControls({ value, onChange }: { value: ReaderFontSettings; onChange(value: ReaderFontSettings): void }) {
+/** A font choice for one language, with a sample set in the chosen font. */
+export function ReaderFontChoice({ language, value, onChange }: { language: Language; value: ReaderFontSettings; onChange(value: ReaderFontSettings): void }) {
   const installed = useMemo(detectInstalledFonts, []);
-  function renderChoice(language: Language) {
-    return <div key={language}>
-      <label>{labels[language]}の本文フォント<select value={value[language]} onChange={event => onChange({ ...value, [language]: event.target.value })}>
-        {readerFonts[language].map(font => {
-          const missing = font.families.length > 0 && !installed.has(font.id);
-          return <option key={font.id} value={font.id} disabled={missing}>{font.label}{missing ? '（未インストール）' : ''}</option>;
-        })}
-      </select></label>
-      <p lang={language} className="font-preview manuscript-prose">{samples[language]}</p>
-    </div>;
-  }
-  return <section className="reader-font-settings" aria-label="本文フォント">
-    <h3>本文フォント</h3>
-    <div className="reader-font-options">{renderChoice('ja')}{renderChoice('en')}</div>
-  </section>;
+  return <div className="setting-font">
+    <select aria-label={`${labels[language]}の本文フォント`} value={value[language]} onChange={event => onChange({ ...value, [language]: event.target.value })}>
+      {readerFonts[language].map(font => {
+        const missing = font.families.length > 0 && !installed.has(font.id);
+        return <option key={font.id} value={font.id} disabled={missing}>{font.label}{missing ? '（未インストール）' : ''}</option>;
+      })}
+    </select>
+    <p lang={language} className="font-preview manuscript-prose">{samples[language]}</p>
+  </div>;
 }
