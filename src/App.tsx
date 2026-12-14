@@ -14,12 +14,13 @@ import appIcon from './assets/app-icon.svg';
 import { TexContent } from './components/TexContent';
 import { SentenceText } from './components/SentenceText';
 import { ReaderBody, type SentenceFlips } from './components/ReaderBody';
-import { findCommentParagraph, findCounterpart, indexCommentHighlights, selectParagraph, selectionComments } from './shared/review-selection';
+import { findCommentParagraph, indexCommentHighlights, selectParagraph, selectionComments } from './shared/review-selection';
 import { CommentCard } from './components/CommentCard';
 import { PreviewProvider } from './components/PreviewContext';
 import { readInteraction, mouseFlips, revealSentence, selectionContainsPoint, shortcut } from './shared/interaction';
 import { splitSentences } from './shared/sentences';
 import { headingNumber } from './shared/float-labels';
+import { correspondingPosition } from './shared/reading-sync';
 import { readable } from './shared/manuscript-text';
 import { resolveTexReferences } from './shared/tex';
 import { readReaderFonts, readerFontStyle } from './shared/reader-fonts';
@@ -272,11 +273,23 @@ export function App() {
     languageAnchor.current = null;
     if (!anchor || !area) return;
     if ('ratio' in anchor) { area.scrollTop = anchor.ratio * (area.scrollHeight - area.clientHeight); return; }
-    const target = document.getElementById(anchor.id); if (!target) return;
+    const place = () => {
+      const target = document.getElementById(anchor.id); if (!target) return 0;
+      const rect = target.getBoundingClientRect(), delta = rect.top + anchor.progress * rect.height - (area.getBoundingClientRect().top + anchor.offset);
+      if (Math.abs(delta) > 1) area.scrollTop += delta;
+      return delta;
+    };
     // Lay out only the counterpart; paragraphs above keep their estimated size.
-    target.scrollIntoView({ block: 'start', behavior: 'instant' });
-    const rect = target.getBoundingClientRect(), top = area.getBoundingClientRect().top;
-    area.scrollTop += rect.top - (anchor.progress > 0 ? top - anchor.progress * rect.height : top + anchor.offset);
+    document.getElementById(anchor.id)?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    place();
+    // Paragraphs and figures that come into view settle over the next frames; follow them until the reader scrolls.
+    let frames = 0, frame = 0;
+    const stop = () => { cancelAnimationFrame(frame); frames = Infinity; };
+    const settle = () => { if (frames++ < 30) { place(); frame = requestAnimationFrame(settle); } };
+    frame = requestAnimationFrame(settle);
+    const events = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
+    events.forEach(name => area.addEventListener(name, stop, { passive: true }));
+    return () => { stop(); events.forEach(name => area.removeEventListener(name, stop)); };
   }, [language]);
   useEffect(() => {
     const close = (event: PointerEvent) => {
@@ -574,27 +587,21 @@ export function App() {
   }
 
   /** The counterpart of the first paragraph on screen, placed as the current one is. */
+  /** The point of the manuscript at the top of the view, carried to the corresponding point of the other language. */
   function readingAnchor(next: Language): LanguageAnchor | null {
     const area = documentArea.current;
     if (!area || !project || (mode === 'pdf' && pdf)) return null;
     const box = area.getBoundingClientRect();
-    const sources = new Map(project.documents[language].paragraphs.map(p => [p.id, p]));
-    const others = project.documents[next].paragraphs;
     // Read group boxes only; inspecting offscreen text would force its layout.
-    const groups = [...area.querySelectorAll('.paragraph-group')];
-    const first = groups.findIndex(group => group.getBoundingClientRect().bottom > box.top);
-    for (const group of first < 0 ? [] : groups.slice(first)) {
-      if (group.getBoundingClientRect().top >= box.bottom) break;
-      const node = group.querySelector<HTMLElement>('[data-paragraph]');
-      const source = node && sources.get(node.dataset.paragraph!);
-      const target = source && findCounterpart(source, others, project.alignments).target;
-      if (!target) continue;
-      const rect = node.getBoundingClientRect();
-      return { id: target.id, offset: rect.top - box.top, progress: rect.height ? Math.min(1, Math.max(0, (box.top - rect.top) / rect.height)) : 0 };
-    }
+    const group = [...area.querySelectorAll('.paragraph-group')].find(group => group.getBoundingClientRect().bottom > box.top && group.querySelector('[data-paragraph]'));
+    const node = group?.querySelector<HTMLElement>('[data-paragraph]');
+    const rect = node?.getBoundingClientRect();
+    const position = node && rect && correspondingPosition(project, language, node.dataset.paragraph!, rect.height ? (box.top - rect.top) / rect.height : 0);
+    if (position && rect) return { id: position.id, progress: position.progress, offset: Math.max(0, rect.top - box.top) };
     const range = area.scrollHeight - area.clientHeight;
     return { ratio: range > 0 ? area.scrollTop / range : 0 };
   }
+
 
   function focusParagraph(p: Paragraph) {
     setLanguage(p.language); setMode('reader');

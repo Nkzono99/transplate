@@ -296,13 +296,14 @@
 .selection-comments .comment-body { margin-top: 9px; }
 .selection-comments-heading { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; font-size: 10px; color: var(--theme-purple); }
 
-/* tabular: booktabs rules are heavy, \midrule and \hline light. Captions carry their float number. */
-.tex-table-scroll{display:block;max-width:100%;overflow-x:auto;margin:10px 0 14px;text-indent:0}
-.tex-table{display:grid;width:max-content;margin:0 auto;font-size:.92em;line-height:1.6}
-.tex-table-row{display:contents}
-.tex-table-cell{padding:3px 10px;white-space:nowrap;border-top:0 solid var(--theme-fg);border-bottom:0 solid var(--theme-fg)}
-.tex-table-cell[data-above="heavy"]{border-top-width:1.5px}.tex-table-cell[data-above="light"]{border-top-width:.75px}
-.tex-table-cell[data-below="heavy"]{border-bottom-width:1.5px}.tex-table-cell[data-below="light"]{border-bottom-width:.75px}
+/* tabular: each cell holds its own sentences. Captions carry their float number. */
+.tex-table-scroll{display:block;max-width:100%;overflow-x:auto;margin:10px 0 14px}
+.tex-table{border-collapse:collapse;margin:0 auto;max-width:100%}
+.tex-table td{padding:3px 10px;white-space:nowrap;vertical-align:top;border-top:0 solid var(--theme-fg);border-bottom:0 solid var(--theme-fg)}
+.tex-table td[data-wrap]{white-space:normal;min-width:9em}
+.tex-table td[data-above="heavy"]{border-top-width:1.5px}.tex-table td[data-above="light"]{border-top-width:.75px}
+.tex-table td[data-below="heavy"]{border-bottom-width:1.5px}.tex-table td[data-below="light"]{border-bottom-width:.75px}
+.paragraph .tex-table td>p{font-size:calc(12px * var(--reader-scale,1));line-height:1.65;text-align:inherit;margin:0}
 .caption-label{font-weight:600}
 
 /* Find in manuscript (Ctrl+F): matches in yellow, the current one in orange, also marked beside the scrollbar. */

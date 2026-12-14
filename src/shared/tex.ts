@@ -90,32 +90,37 @@ export type TexToken = { kind: 'text' | 'math' | 'sup' | 'sub' | 'sans'; value: 
 export const equationKey = (environment: string, body: string) => `${environment}:${body.replace(/\s+/g, '')}`;
 export const captionKey = (float: string, body: string) => `${float}:${body.replace(/\s+/g, '')}`;
 export function equationRows(environment: string, body: string) {
-  return /^(?:align|gather|eqnarray|flalign)/.test(environment) ? texRows(body) : [body];
+  return /^(?:align|gather|eqnarray|flalign)/.test(environment) ? texRows(body).map(row => body.slice(row.start, row.end)) : [body];
 }
-/** Rows separated by `\\` outside groups and nested environments. */
-function texRows(body: string) {
-  const rows: string[] = []; let start = 0, braces = 0, nested = 0;
-  for (let i = 0; i < body.length; i++) {
+type Span = { start: number; end: number };
+/** Rows separated by `\\` (or `\tabularnewline`) outside groups and nested environments. */
+function texRows(body: string, from = 0, to = body.length) {
+  const rows: Span[] = []; let start = from, braces = 0, nested = 0;
+  for (let i = from; i < to; i++) {
     if (body[i] === '\\') {
-      const command = /^\\(begin|end)\s*/.exec(body.slice(i));
+      const command = /^\\(begin|end)\s*/.exec(body.slice(i, i + 12));
       if (command) { const group = groupAt(body, i + command[0].length); if (group) { nested += command[1] === 'begin' ? 1 : -1; i = group.end - 1; continue; } }
-      if (!braces && !nested && body[i + 1] === '\\') { rows.push(body.slice(start, i)); i++; const spacing = groupAt(body, i + 1, '[', ']'); if (spacing) i = spacing.end - 1; start = i + 1; }
+      const newline = !braces && !nested && (body[i + 1] === '\\' ? 2 : body.startsWith('\\tabularnewline', i) && !/[A-Za-z]/.test(body[i + 15] ?? '') ? 15 : 0);
+      if (newline) { rows.push({ start, end: i }); i += newline - 1; const spacing = groupAt(body, i + 1, '[', ']'); if (spacing) i = spacing.end - 1; start = i + 1; }
       else i++;
-    } else if (body[i] === '{') braces++;
+    } else if (body[i] === '%') { const line = body.indexOf('\n', i); i = line < 0 || line > to ? to : line; }
+    else if (body[i] === '{') braces++;
     else if (body[i] === '}') braces = Math.max(0, braces - 1);
   }
-  if (body.slice(start).trim()) rows.push(body.slice(start)); return rows;
+  if (body.slice(start, to).trim()) rows.push({ start, end: to }); return rows;
 }
 
 export const tableEnvironments = /^(?:tabular\*?|tabularx|tabulary|longtable)$/;
 export type TableAlign = 'left' | 'center' | 'right';
+export interface TableColumn { align: TableAlign; wrap: boolean }
 export interface TableRule { weight: 'heavy' | 'light'; from: number; to: number }
-export interface TableCell { raw: string; span: number; align: TableAlign; column: number }
+/** `start`/`end` locate the cell's content in the string given to `tableRows`. */
+export interface TableCell extends Span { raw: string; span: number; align: TableAlign; wrap: boolean; column: number }
 export interface TableRow { cells: TableCell[]; above: TableRule[]; below: TableRule[] }
 
-/** Column alignments of a tabular preamble; widths and inserted material are not rendered. */
-export function tableColumns(spec: string, depth = 0): TableAlign[] {
-  const columns: TableAlign[] = [];
+/** Column alignments of a tabular preamble; paragraph columns wrap. Widths and inserted material are not rendered. */
+export function tableColumns(spec: string, depth = 0): TableColumn[] {
+  const columns: TableColumn[] = [];
   for (let i = 0; i < spec.length;) {
     const char = spec[i++];
     if (char === '*') {
@@ -125,61 +130,85 @@ export function tableColumns(spec: string, depth = 0): TableAlign[] {
     }
     if ('@!<>'.includes(char)) { i = groupAt(spec, i)?.end ?? i; continue; }
     if ('wW'.includes(char)) {
-      const align = groupAt(spec, i), width = align && groupAt(spec, align.end);
-      columns.push(align?.value.trim() === 'r' ? 'right' : align?.value.trim() === 'c' ? 'center' : 'left'); i = width?.end ?? align?.end ?? i; continue;
+      const align = groupAt(spec, i), width = align && groupAt(spec, align.end), value = align?.value.trim();
+      columns.push({ align: value === 'r' ? 'right' : value === 'c' ? 'center' : 'left', wrap: false }); i = width?.end ?? align?.end ?? i; continue;
     }
-    if ('pmb'.includes(char)) { columns.push('left'); i = groupAt(spec, i)?.end ?? i; continue; }
-    if (/[A-Za-z]/.test(char)) columns.push(char === 'r' ? 'right' : char === 'c' || char === 'S' ? 'center' : 'left');
+    if ('pmb'.includes(char)) { columns.push({ align: 'left', wrap: true }); i = groupAt(spec, i)?.end ?? i; continue; }
+    if (/[A-Za-z]/.test(char)) columns.push({ align: char === 'r' ? 'right' : char === 'c' || char === 'S' ? 'center' : 'left', wrap: 'XLRCJ'.includes(char) });
   }
   return columns;
 }
 
 const tableRule = /^\s*\\(toprule|midrule|bottomrule|hline|cline|cmidrule|specialrule|addlinespace|morecmidrules|endfirsthead|endhead|endfoot|endlastfoot)\b\*?/;
-function splitCells(row: string) {
-  const cells: string[] = []; let start = 0, braces = 0;
-  for (let i = 0; i < row.length; i++) {
+function splitCells(row: string, from: number, to: number) {
+  const cells: Span[] = []; let start = from, braces = 0;
+  for (let i = from; i < to; i++) {
     if (row[i] === '\\') i++;
+    else if (row[i] === '%') { const line = row.indexOf('\n', i); i = line < 0 || line > to ? to : line; }
     else if (row[i] === '{') braces++;
     else if (row[i] === '}') braces = Math.max(0, braces - 1);
-    else if (row[i] === '&' && !braces) { cells.push(row.slice(start, i)); start = i + 1; }
+    else if (row[i] === '&' && !braces) { cells.push({ start, end: i }); start = i + 1; }
   }
-  cells.push(row.slice(start)); return cells;
+  cells.push({ start, end: to }); return cells;
+}
+function trimmed(raw: string, span: Span): Span {
+  let { start, end } = span;
+  while (start < end && /\s/.test(raw[start])) start++;
+  while (end > start && /\s/.test(raw[end - 1])) end--;
+  return { start, end };
 }
 
-/** Rows, cells and booktabs/hline rules of a tabular body. Row spans are shown in their first row. */
-export function tableRows(spec: string, body: string): TableRow[] {
+/** Rows, cells and booktabs/hline rules of a tabular body between `from` and `to`. Row spans are shown in their first row. */
+export function tableRows(spec: string, body: string, from = 0, to = body.length): TableRow[] {
   const columns = tableColumns(spec), width = Math.max(1, columns.length);
   const rows: TableRow[] = []; let pending: TableRule[] = [];
-  for (let text of texRows(body.replace(/\\tabularnewline\b/g, '\\\\'))) {
-    for (let rule; (rule = tableRule.exec(text));) {
-      let at = rule[0].length, from = 1, to = width;
-      if (rule[1] === 'cmidrule') { const trim = /^\s*\([^)]*\)/.exec(text.slice(at)); if (trim) at += trim[0].length; }
+  for (const row of texRows(body, from, to)) {
+    let at = row.start;
+    // Comment lines may sit between rules and the row.
+    const skip = () => { for (let gap; (gap = /^(?:\s+|%[^\n]*)/.exec(body.slice(at, row.end))) && gap[0];) at += gap[0].length; };
+    for (let rule; (skip(), rule = tableRule.exec(body.slice(at, row.end)));) {
+      at += rule[0].length; let first = 1, last = width;
+      if (rule[1] === 'cmidrule') { const trim = /^\s*\([^)]*\)/.exec(body.slice(at, row.end)); if (trim) at += trim[0].length; }
       if (rule[1] === 'cmidrule' || rule[1] === 'cline') {
-        const range = groupAt(text, at); if (range) { at = range.end; const [a, b] = range.value.split('-').map(Number); if (a > 0) { from = a; to = b >= a ? b : a; } }
+        const range = groupAt(body, at); if (range) { at = range.end; const [a, b] = range.value.split('-').map(Number); if (a > 0) { first = a; last = b >= a ? b : a; } }
       }
-      if (rule[1] === 'specialrule') for (let n = 0; n < 3; n++) at = groupAt(text, at)?.end ?? at;
-      if (rule[1] === 'addlinespace') at = groupAt(text, at, '[', ']')?.end ?? at;
-      if (!/^(?:addlinespace|morecmidrules|end)/.test(rule[1])) pending.push({ weight: /^(?:top|bottom|special)rule$/.test(rule[1]) ? 'heavy' : 'light', from, to });
-      text = text.slice(at);
+      if (rule[1] === 'specialrule') for (let n = 0; n < 3; n++) at = groupAt(body, at)?.end ?? at;
+      if (rule[1] === 'addlinespace') at = groupAt(body, at, '[', ']')?.end ?? at;
+      if (!/^(?:addlinespace|morecmidrules|end)/.test(rule[1])) pending.push({ weight: /^(?:top|bottom|special)rule$/.test(rule[1]) ? 'heavy' : 'light', from: first, to: last });
     }
-    if (!text.trim()) continue;
+    if (!body.slice(at, row.end).trim()) continue;
     let column = 1;
-    const cells = splitCells(text).map(cell => {
-      let raw = cell.trim(), span = 1, align = columns[column - 1] ?? 'left';
-      const multi = /^\\multicolumn\s*/.exec(raw);
-      const count = multi && groupAt(raw, multi[0].length), columnSpec = count && groupAt(raw, count.end), content = columnSpec && groupAt(raw, columnSpec.end);
-      if (content) { span = Math.max(1, Math.min(Number(count!.value) || 1, 100)); align = tableColumns(columnSpec!.value)[0] ?? align; raw = content.value; }
-      const rowSpan = /^\\multirow\*?\s*/.exec(raw);
-      if (rowSpan) {
-        let at = groupAt(raw, rowSpan[0].length)?.end;
-        if (at !== undefined) { at = groupAt(raw, at, '[', ']')?.end ?? at; const box = groupAt(raw, at); const value = box && groupAt(raw, box.end); if (value) raw = value.value; }
+    const cells = splitCells(body, at, row.end).map(span => {
+      let content = trimmed(body, span), cellSpan = 1, { align, wrap } = columns[column - 1] ?? { align: 'left' as TableAlign, wrap: false };
+      const multi = /^\\multicolumn\s*/.exec(body.slice(content.start, content.end));
+      const count = multi && groupAt(body, content.start + multi[0].length), columnSpec = count && groupAt(body, count.end), inner = columnSpec && groupAt(body, columnSpec.end);
+      if (inner) {
+        cellSpan = Math.max(1, Math.min(Number(count!.value) || 1, 100));
+        ({ align, wrap } = tableColumns(columnSpec!.value)[0] ?? { align, wrap });
+        content = trimmed(body, { start: inner.end - 1 - inner.value.length, end: inner.end - 1 });
       }
-      const result = { raw, span, align, column }; column += span; return result;
+      const rowSpan = /^\\multirow\*?\s*/.exec(body.slice(content.start, content.end));
+      if (rowSpan) {
+        let next = groupAt(body, content.start + rowSpan[0].length)?.end;
+        if (next !== undefined) { next = groupAt(body, next, '[', ']')?.end ?? next; const box = groupAt(body, next); const value = box && groupAt(body, box.end); if (value) content = trimmed(body, { start: value.end - 1 - value.value.length, end: value.end - 1 }); }
+      }
+      const cell = { ...content, raw: body.slice(content.start, content.end), span: cellSpan, align, wrap, column }; column += cellSpan; return cell;
     });
     rows.push({ cells, above: pending, below: [] }); pending = [];
   }
   if (rows.length) rows.at(-1)!.below = pending;
   return rows;
+}
+
+/** A tabular environment at `index`: its preamble and the span of its body. */
+export function tableAt(raw: string, index: number) {
+  const begin = /^\\begin\s*\{([^}]*)\}/.exec(raw.slice(index, index + 40));
+  if (!begin || !tableEnvironments.test(begin[1])) return;
+  let start = index + begin[0].length;
+  if (begin[1] !== 'tabular' && begin[1] !== 'longtable') start = groupAt(raw, start)?.end ?? start;
+  start = groupAt(raw, start, '[', ']')?.end ?? start;
+  const spec = groupAt(raw, start), end = spec && environmentEnd(raw, begin[1], spec.end);
+  return end && { spec: spec.value, body: { start: spec.end, end: end.start }, end: end.end };
 }
 /** End of the environment begun before `from`, counting nested environments of the same name. */
 function environmentEnd(raw: string, name: string, from: number) {
@@ -255,13 +284,8 @@ export function texTokens(input: string, context?: TexContext): TexToken[] {
           math(env ? `\\begin{${env}}${body}\\end{${env}}` : body, argument.value !== 'math', tags); i = end + endToken.length; continue;
         }
       }
-      if (name === 'begin' && argument && tableEnvironments.test(argument.value)) {
-        let start = argument.end;
-        if (argument.value !== 'tabular' && argument.value !== 'longtable') start = groupAt(raw, start)?.end ?? start;
-        start = groupAt(raw, start, '[', ']')?.end ?? start;
-        const spec = groupAt(raw, start), end = spec && environmentEnd(raw, argument.value, spec.end);
-        if (end) { flush(); tokens.push({ kind: 'table', value: raw.slice(spec.end, end.start), spec: spec.value }); i = end.end; continue; }
-      }
+      const table = name === 'begin' && argument && tableEnvironments.test(argument.value) ? tableAt(raw, i) : undefined;
+      if (table) { flush(); tokens.push({ kind: 'table', value: raw.slice(table.body.start, table.body.end), spec: table.spec }); i = table.end; continue; }
       if (name === 'includegraphics') {
         const options = groupAt(raw, at, '[', ']'); if (options) at = options.end;
         const file = groupAt(raw, at);

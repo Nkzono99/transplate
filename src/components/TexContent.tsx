@@ -1,5 +1,6 @@
 import { Fragment, memo, useMemo } from 'react';
-import { tableRows, texTokens, type TableRule, type TexToken } from '../shared/tex';
+import { tableRows, texTokens, type TexToken } from '../shared/tex';
+import { TexTable } from './TexTable';
 import { mathRenderer } from '../shared/math-render';
 import type { Language } from '../shared/types';
 import { useTypesetting } from './PreviewContext';
@@ -13,25 +14,17 @@ const MathPiece = memo(function MathPiece({ value, display, tags }: { value: str
   return <span className={display ? 'display-math' : 'inline-math'}><span dangerouslySetInnerHTML={{ __html: html }} />{tags && <span className="equation-tags">{tags.map((tag, index) => <span key={index}>{tag}</span>)}</span>}</span>;
 });
 
-const ruled = (rules: TableRule[], column: number, span: number) => rules.find(rule => rule.from < column + span && rule.to >= column)?.weight;
-
-/** A grid of spans stays valid inside the sentence and paragraph markup, and still spans columns. */
-const TexTable = memo(function TexTable({ spec, body, language, omitGraphics }: { spec: string; body: string; language: Language; omitGraphics: boolean }) {
+/** Tables outside the list/table block structure, such as inside a `\resizebox` group. */
+function TokenTable({ spec, body, language, omitGraphics }: { spec: string; body: string; language: Language; omitGraphics: boolean }) {
   const rows = useMemo(() => tableRows(spec, body), [spec, body]);
-  const columns = Math.max(1, ...rows.map(row => row.cells.reduce((end, cell) => Math.max(end, cell.column + cell.span - 1), 0)));
-  return <span className="tex-table-scroll"><span className="tex-table" role="table" style={{ gridTemplateColumns: `repeat(${columns}, auto)` }}>{rows.map((row, index) =>
-    <span className="tex-table-row" role="row" key={index}>{row.cells.map(cell => <span role="cell" key={cell.column} className="tex-table-cell"
-      data-above={ruled(row.above, cell.column, cell.span)} data-below={ruled(row.below, cell.column, cell.span)} aria-colspan={cell.span > 1 ? cell.span : undefined}
-      style={{ textAlign: cell.align, gridRow: index + 1, gridColumn: `${cell.column} / span ${cell.span}` }}>
-      <TexContent raw={cell.raw} language={language} omitGraphics={omitGraphics} /></span>)}
-    </span>)}</span></span>;
-});
+  return <TexTable rows={rows} cell={cell => <TexContent raw={cell.raw} language={language} omitGraphics={omitGraphics} />} />;
+}
 
 function TokenPieces({ pieces, language, omitGraphics = false }: { pieces: TexToken[]; language: Language; omitGraphics?: boolean }) {
   return <>{pieces.map((piece, index) => {
     if (piece.kind === 'text') return <Fragment key={index}>{piece.value}</Fragment>;
     if (piece.kind === 'graphic') return omitGraphics ? null : <Figure key={index} path={piece.value} options={piece.options} language={language} />;
-    if (piece.kind === 'table') return <TexTable key={index} spec={piece.spec} body={piece.value} language={language} omitGraphics={omitGraphics} />;
+    if (piece.kind === 'table') return <TokenTable key={index} spec={piece.spec} body={piece.value} language={language} omitGraphics={omitGraphics} />;
     if (piece.kind === 'sup') return <sup key={index}><TexContent raw={piece.value} language={language} omitGraphics={omitGraphics} /></sup>;
     if (piece.kind === 'sub') return <sub key={index}><TexContent raw={piece.value} language={language} omitGraphics={omitGraphics} /></sub>;
     if (piece.kind === 'sans') return <span className="tex-sans" key={index}><TexContent raw={piece.value} language={language} omitGraphics={omitGraphics} /></span>;

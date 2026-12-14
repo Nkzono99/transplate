@@ -71,7 +71,8 @@ function splitProse(raw: string): Sentence[] {
 }
 
 /** Caption braces are structural: their prose still has ordinary sentence boundaries. */
-function splitWithCaptions(raw: string): Sentence[] {
+/** `whole` is the paragraph `raw` was cut from at `offset`; a caption's float and label are looked up there. */
+function splitWithCaptions(raw: string, whole = raw, offset = 0): Sentence[] {
   const captions = /(?<!\\)\\caption(of)?(\*)?/g;
   const result: Sentence[] = [];
   let cursor = 0, found = false;
@@ -93,7 +94,7 @@ function splitWithCaptions(raw: string): Sentence[] {
       const start = i === 0 ? structural ? cursor + structural.start : match.index : contentStart + part.start;
       const end = i === parts.length - 1 ? body.end : contentStart + part.end;
       result.push({ index: 0, start, end, raw: raw.slice(start, end), renderRaw: (i === 0 && structural ? `${structural.raw}\n` : '') + part.raw, kind: 'caption',
-        ...(i === 0 ? { caption: captionSource(raw, { index: match.index, type, starred: !!match[2] }, body) } : {}) });
+        ...(i === 0 ? { caption: captionSource(whole, { index: offset + match.index, type, starred: !!match[2] }, { value: body.value, end: offset + body.end }) } : {}) });
     }
     cursor = body.end; captions.lastIndex = cursor;
   }
@@ -108,13 +109,17 @@ function splitWithCaptions(raw: string): Sentence[] {
 export function splitSentences(raw: string, blocks = texListBlocks(raw)): Sentence[] {
   if (!blocks) return splitWithCaptions(raw);
   const sentences: Sentence[] = [];
+  function span(start: number, end: number) {
+    for (const sentence of splitWithCaptions(raw.slice(start, end), raw, start)) {
+      sentences.push({ ...sentence, index: sentences.length, start: start + sentence.start, end: start + sentence.end, listBlock: start });
+    }
+  }
   function collect(parts: TexListBlock[]) {
     for (const part of parts) {
-      if (part.kind === 'text') {
-        for (const sentence of splitWithCaptions(raw.slice(part.start, part.end))) {
-          sentences.push({ ...sentence, index: sentences.length, start: part.start + sentence.start, end: part.start + sentence.end, listBlock: part.start });
-        }
-      } else for (const item of part.items) collect(item.blocks);
+      if (part.kind === 'text') span(part.start, part.end);
+      // Each table cell is its own span of sentences, selectable and tracked like prose.
+      else if (part.kind === 'table') for (const row of part.rows) for (const cell of row.cells) span(cell.start, cell.end);
+      else for (const item of part.items) collect(item.blocks);
     }
   }
   collect(blocks);

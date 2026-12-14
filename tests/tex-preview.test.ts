@@ -6,6 +6,7 @@ import os from 'node:os';
 import katex from 'katex';
 import { extractTexContext, expandTexMacros, groupAt, previewMathMacros, tableRows, texTokens } from '../src/shared/tex';
 import { splitSentences } from '../src/shared/sentences';
+import { texListBlocks } from '../src/shared/tex-list';
 import { captionLabel } from '../src/shared/float-labels';
 import { collectTexNumbers } from '../electron/math-numbering';
 import { ProjectService } from '../electron/project';
@@ -87,18 +88,22 @@ test('tables render as rows and cells with rules, and captions carry their float
 \end{tabular}
 \par [Note: 注記。]
 \end{table}`;
-  const sentences = splitSentences(raw);
-  const table = sentences.find(sentence => sentence.raw.includes('tabular'))!;
-  assert.match(table.raw, /^\\begin\{tabular\}[\s\S]*\\end\{tabular\}$/);
-  const token = texTokens(table.raw).find(t => t.kind === 'table');
-  assert.ok(token?.kind === 'table');
-  const rows = tableRows(token.spec, token.value);
-  assert.deepEqual(rows.map(row => row.cells.map(cell => [cell.raw, cell.span, cell.align])), [
+  const blocks = texListBlocks(raw)!;
+  const table = blocks.find(block => block.kind === 'table');
+  assert.ok(table?.kind === 'table');
+  assert.deepEqual(table.rows.map(row => row.cells.map(cell => [raw.slice(cell.start, cell.end), cell.span, cell.align])), [
     [['温度 (eV)', 1, 'left'], ['4.4', 1, 'right'], ['4.33', 1, 'right']],
     [['比. 戻る流束', 2, 'center'], ['0.06\\%', 1, 'right']],
   ]);
-  assert.deepEqual(rows.map(row => [row.above.map(r => r.weight), row.below.map(r => r.weight)]), [[['heavy'], []], [['light'], ['heavy']]]);
+  assert.deepEqual(table.rows.map(row => [row.above.map(r => r.weight), row.below.map(r => r.weight)]), [[['heavy'], []], [['light'], ['heavy']]]);
+  // Every cell is selectable and tracked on its own; a cell's text keeps ordinary sentence boundaries.
+  const sentences = splitSentences(raw, blocks);
+  assert.deepEqual(sentences.filter(sentence => table.rows.some(row => row.cells.some(cell => cell.start === sentence.listBlock))).map(sentence => sentence.raw),
+    ['温度 (eV)', '4.4', '4.33', '比.', '戻る流束', '0.06\\%']);
+  assert.ok(sentences.some(sentence => sentence.raw.startsWith('\\par [Note:')));
   assert.ok(!texTokens(raw).some(t => t.kind === 'text' && /toprule|lrr|\\par/.test(t.value)));
+  const token = texTokens(raw).find(t => t.kind === 'table');
+  assert.ok(token?.kind === 'table' && tableRows(token.spec, token.value).length === 2);
   const caption = sentences[0].caption!;
   const document = `\\begin{document}${raw}\\begin{figure}\\caption{Second}\\label{fig:b}\\end{figure}\\end{document}`;
   const context = { ...extractTexContext(document), ...collectTexNumbers(document, extractTexContext(document)) };

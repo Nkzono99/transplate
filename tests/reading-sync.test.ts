@@ -1,0 +1,30 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { correspondingPosition } from '../src/shared/reading-sync';
+import type { Language, ManuscriptHeading, Paragraph, Project } from '../src/shared/types';
+
+function document(language: Language, sections: string[][]) {
+  const paragraphs: Paragraph[] = [], headings: ManuscriptHeading[] = [];
+  sections.forEach((texts, section) => texts.forEach((raw, index) => {
+    const id = `${language}:${section}:${index}`;
+    if (!index) headings.push({ id: `${id}:h`, title: '', level: 2, kind: 'subsection', number: `2.${section + 1}`, paragraphId: id });
+    paragraphs.push({ id, language, file: 'model.tex', key: 'model.tex', ordinal: paragraphs.length, line: 1, endLine: 1, raw, text: raw.replace(/\\\w+\{[^}]*\}/g, ''), hash: id, section: '' });
+  }));
+  return { main: 'main.tex', stale: false, paragraphs, headings };
+}
+
+test('a reading position follows shared labels when the translation splits paragraphs differently', () => {
+  const long = 'x'.repeat(300);
+  // Japanese splits the model into more paragraphs and subsections than the older English translation.
+  const ja = document('ja', [[long, long, long], [long, long], [`\\label{eq:poisson}${long}`, long, long, long], [long]]);
+  const en = document('en', [[long], [`\\label{eq:poisson}${long}`, long], [long]]);
+  const project = { root: '', title: '', comments: [], alignments: [], git: {} as Project['git'], documents: { ja, en } } as Project;
+  // The paragraph with the shared label is found although its ordinal and subsection number differ.
+  const at = correspondingPosition(project, 'ja', 'ja:2:0', 0)!;
+  assert.equal(at.id, 'en:1:0');
+  assert.ok(at.progress < .05);
+  // Between anchors the position moves forward in proportion, never back.
+  const positions = ja.paragraphs.map(p => correspondingPosition(project, 'ja', p.id, .5)!).map(p => en.paragraphs.findIndex(q => q.id === p.id) + p.progress);
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
+  assert.equal(correspondingPosition(project, 'en', 'en:1:0', 0)!.id, 'ja:2:0');
+});
