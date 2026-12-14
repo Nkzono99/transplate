@@ -370,3 +370,73 @@
   .is-touch .app-header .brand>span:not(.brand-symbol),.is-touch .header-zoom{display:none}
 }
 .is-touch .composer-foot kbd{display:none}
+
+/* iPhone, portrait: one column; the review panel is a sheet from the bottom; fewer controls. */
+.phone-menu-anchor{position:relative}
+.phone-menu{position:absolute;right:0;top:42px;z-index:60;min-width:220px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--theme-paper);box-shadow:0 10px 30px color-mix(in srgb,var(--theme-fg) 16%,transparent)}
+.phone-menu button{width:100%;justify-content:flex-start;gap:10px;padding:12px 10px;border-radius:7px;font-size:14px;color:var(--theme-secondary)}
+.phone-menu button:active{background:var(--theme-panel)}
+.sheet-top{display:none}
+@media (max-width:700px) and (orientation:portrait){
+  .is-phone{height:100dvh;--phone-header:calc(50px + env(safe-area-inset-top))}
+  .is-phone .app-header{height:var(--phone-header);min-height:var(--phone-header);padding:env(safe-area-inset-top) 8px 0;gap:6px}
+  .is-phone .brand,.is-phone .header-zoom,.is-phone .view-toggle[aria-label="原稿の表示形式"],.is-phone .header-project .slash,.is-phone .header-project svg:not(:last-child),.is-phone .branch-name,.is-phone .git-distance,.is-phone .header-actions>.divider,.is-phone .header-actions>.icon-button{display:none}
+  .is-phone .project-switcher{min-width:0}
+  .is-phone .header-project .repo-name{max-width:28vw}
+  .is-phone .header-reader-controls{gap:4px}
+  .is-phone .view-toggle button{padding:8px 9px;font-size:12px}
+  .is-phone .header-actions .button-dark{padding:9px 12px}
+  .is-phone .project-menu{position:fixed;left:8px;right:8px;top:var(--phone-header);width:auto;max-width:none}
+  .is-phone .workspace{display:block;position:relative;flex:1;min-height:0}
+  .is-phone .document-area{height:100%}
+  .is-phone .document-scroll{padding:0 0 46dvh}
+  .is-phone .paper{padding:22px 18px 24px;box-shadow:none;min-height:0;max-width:none}
+  .is-phone .paragraph{margin-left:-6px;padding-left:4px}
+  .is-phone .paragraph-action,.is-phone .paragraph-comments,.is-phone .document-footer{display:none}
+  .is-phone .find-bar{left:8px;right:8px;top:8px}
+  .is-phone .find-bar input{flex:1;width:auto}
+  .is-phone .handoff-bar{left:8px;right:8px;bottom:calc(min(34dvh,250px) + 10px)}
+  /* The sheet. */
+  .is-phone .review-panel{position:fixed;left:0;right:0;bottom:0;z-index:25;display:flex;flex-direction:column;border-left:0;border-top:1px solid var(--theme-border);border-radius:16px 16px 0 0;background:var(--theme-paper);box-shadow:0 -10px 30px color-mix(in srgb,var(--theme-fg) 12%,transparent);padding-bottom:env(safe-area-inset-bottom);overflow:hidden;transition:top .18s ease}
+  .is-phone .review-panel[data-sheet=peek]{max-height:min(34dvh,250px)}
+  .is-phone .review-panel[data-sheet=full],.is-phone .review-panel[data-sheet=compose]{top:calc(var(--phone-header) + 8px)}
+  .is-phone .sheet-top{display:block;flex-shrink:0;padding:4px 8px 0}
+  .sheet-handle{display:flex;width:100%;height:20px;align-items:center;justify-content:center}
+  .sheet-handle span{width:40px;height:5px;border-radius:3px;background:var(--theme-border)}
+  .sheet-hint{margin:6px 0 10px;text-align:center;font-size:13px;color:var(--theme-muted)}
+  .is-phone .touch-toolbar{position:static;transform:none;max-width:none;justify-content:space-between;border:0;box-shadow:none;background:none;backdrop-filter:none;padding:2px 0 4px}
+  .is-phone .touch-toolbar button{padding:0 10px;min-width:42px}
+  .is-phone .touch-toolbar button>span{display:none}
+  .is-phone .review-tabs,.is-phone .review-panel-footer,.is-phone .review-empty{display:none}
+  .is-phone .review-content{flex:1;min-height:0}
+  .is-phone .review-context{padding:6px 16px 16px}
+  .is-phone .review-panel[data-sheet=peek] .review-context{overflow:hidden}
+  /* The comment input shows only while composing, but stays focusable so the comment button opens the keyboard. */
+  .is-phone .review-panel:not([data-sheet=compose]) .review-content>.comment-composer{position:absolute;left:0;bottom:0;width:1px;height:1px;padding:0;opacity:0;overflow:hidden;pointer-events:none}
+  .is-phone .review-panel[data-sheet=compose] .review-context{flex:none;max-height:22dvh}
+  .is-phone .review-panel[data-sheet=compose] .review-content>.comment-composer{flex:1;padding:12px 16px}
+  .is-phone .review-panel[data-sheet=peek] :is(.review-heading,.source-quote,.source-location,.translation-heading,.selection-comments,.sentence-estimate){display:none}
+  .is-phone .review-panel[data-sheet=peek] .translation-card{max-height:none;border:0;padding:4px 2px;font-size:14px;line-height:1.75}
+  .is-phone .review-panel[data-sheet=compose] :is(.translation-heading,.translation-card,.selection-comments,.source-location){display:none}
+  .is-phone .review-panel[data-sheet=compose] .source-quote p{max-height:20dvh}
+  .is-phone .review-content>.comment-composer textarea{height:22dvh;max-height:none;font-size:16px}
+  .is-phone .translation-card{font-size:14px}
+  /* Dialogs take the whole screen. */
+  .is-phone .modal-backdrop{padding:0}
+  .is-phone .modal{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;border:0;padding:calc(14px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom))}
+  .is-phone .modal.settings-dialog{padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+  .is-phone .settings-header{flex-wrap:wrap;padding:12px 14px}
+  .is-phone .settings-header h2{flex:1}
+  .is-phone .settings-search{order:3;flex-basis:100%}
+  .is-phone .settings-body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}
+  .is-phone .settings-nav{flex-direction:row;overflow-x:auto;padding:8px 10px;border-right:0;border-bottom:1px solid var(--theme-border)}
+  .is-phone .settings-nav button{flex-shrink:0}
+  .is-phone .settings-pane{padding:0 16px 24px}
+  .is-phone .settings-pane h3{margin:0 -16px;padding:12px 16px 6px;font-size:16px}
+  .is-phone .key-bindings{grid-template-columns:1fr}
+  .is-phone .setting-font select,.is-phone .setting-control select{max-width:none;font-size:16px}
+  .is-phone input,.is-phone textarea,.is-phone select{font-size:16px}
+  .is-phone .welcome{padding:calc(24px + env(safe-area-inset-top)) 22px 24px}
+  .is-phone .welcome h1{font-size:34px}
+  .is-phone .welcome-example,.is-phone .welcome-bottom{display:none}
+}

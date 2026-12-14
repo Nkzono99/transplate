@@ -1,6 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronUp, ListTree, Search, Repeat2, CircleCheck, CircleDashed, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronUp, MoreHorizontal, ListTree, Search, Repeat2, CircleCheck, CircleDashed, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand, PullMode } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
@@ -33,6 +33,11 @@ const api = window.transplate;
 const web = api?.platform === 'web';
 /** Without a mouse and keyboard, a toolbar offers what keys and right-click do on the desktop. */
 const touch = web || matchMedia('(pointer: coarse)').matches;
+/** A phone held upright: one column, and the review panel becomes a sheet from the bottom. */
+const phoneQuery = matchMedia('(max-width: 700px) and (orientation: portrait)');
+const subscribePhone = (listener: () => void) => { phoneQuery.addEventListener('change', listener); return () => phoneQuery.removeEventListener('change', listener); };
+/** peek: the translation and actions; full: everything about the sentence; compose: the comment input above the keyboard. */
+type Sheet = 'peek' | 'full' | 'compose';
 const names = { ja: '日本語', en: 'English' };
 const noHeadings: ManuscriptHeading[] = [];
 const noPositions: number[] = [];
@@ -122,11 +127,17 @@ export function App() {
   const [find, setFind] = useState(0);
   /** Narrow screens show the outline over the manuscript on request. */
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const phone = useSyncExternalStore(subscribePhone, () => touch && phoneQuery.matches);
+  const phoneRef = useRef(phone); phoneRef.current = phone;
+  const [sheet, setSheet] = useState<Sheet>('peek');
+  const [phoneMenu, setPhoneMenu] = useState(false);
   const focusDocument = useCallback(() => {
     if (commentHost && !document.hasFocus()) void api?.focusReviewWindow('document').catch(() => {});
     documentArea.current?.focus({ preventScroll: true });
   }, [commentHost]);
   const focusComment = useCallback(() => {
+    // Focus inside the tap itself, so iOS opens the keyboard; the sheet grows when the input gains focus.
+    if (phoneRef.current) setSheet('compose');
     const input = selectionInput.current;
     if (input) {
       input.focus({ preventScroll: true });
@@ -256,6 +267,8 @@ export function App() {
     window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
   }, [busy, perform, modal, showUpdates, interaction.focus, selection, focusComment, focusDocument]);
+  useEffect(() => { if (phone && mode !== 'reader') setMode('reader'); }, [phone, mode]);
+  useEffect(() => { setSheet('peek'); }, [selection?.source.id, selection?.selectedIndices?.join(',')]);
   useEffect(() => { if (!flagsCleared) return; const timer = setTimeout(() => setFlagsCleared(false), 850); return () => clearTimeout(timer); }, [flagsCleared]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4500); return () => clearTimeout(timer); }, [notice]);
   useEffect(() => {
@@ -311,6 +324,7 @@ export function App() {
   useEffect(() => {
     const close = (event: PointerEvent) => {
       if (!(event.target as Element).closest('.project-switcher')) setProjectPicker(false);
+      if (!(event.target as Element).closest('.phone-menu,.phone-menu-button')) setPhoneMenu(false);
       if (!(event.target as Element).closest('.selection-comment-action')) setCommentAction(null);
       if (!(event.target as Element).closest('.reading-context-menu')) setReadingMenu(null);
     };
@@ -749,9 +763,21 @@ export function App() {
     if (resumed && result && !result.diverged) await finishSync(result.project, false);
     else if (!result) syncing.current = false;
   };
+  const actionBar = <div className="touch-toolbar" role="toolbar" aria-label="選択した文の操作">
+            <button aria-label="前の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(-1)}><ChevronUp size={18} /></button>
+            <button aria-label="次の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(1)}><ChevronDown size={18} /></button>
+            <span className="touch-divider" />
+            <button aria-label="反転" disabled={!selection || !!busy} onClick={() => void navigateSentence(0, true)}><Repeat2 size={17} /><span>反転</span></button>
+            {readingMode && mode !== 'tex' && <button aria-label={selection && reading.isRead(selection) ? '未読に戻す' : '既読にして次へ'} disabled={!selection || !!busy} aria-pressed={!!selection && !!reading.isRead(selection)} onClick={toggleSelectedRead}>
+              {selection && reading.isRead(selection) ? <><CircleDashed size={17} /><span>未読に戻す</span></> : <><CircleCheck size={17} /><span>既読にして次へ</span></>}</button>}
+            <button aria-label={selection && reviewMarks.isFlagged(selection) ? 'フラグを外す' : 'フラグ'} disabled={!selection || !!busy} aria-pressed={!!selection && reviewMarks.isFlagged(selection)} onClick={toggleSelectedFlag}><Flag size={16} /><span>{selection && reviewMarks.isFlagged(selection) ? 'フラグを外す' : 'フラグ'}</span></button>
+            <button aria-label="コメント" disabled={!selection} onClick={focusComment}><MessageSquare size={16} /><span>コメント</span></button>
+            <span className="touch-divider" />
+            <button aria-label="次のフラグへ" title="次のフラグへ" disabled={!flagPositions.length || !!busy} onClick={() => void goToFlag()}><Flag size={14} /><ChevronDown size={14} /></button>
+          </div>;
   const comments = useMemo(() => project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [], [project?.comments, commentFilter]);
 
-  return <PreviewProvider project={project} language={language} assetVersion={assetVersion} fonts={fonts}><div className={`app${shift ? ' is-shifting' : ''}${touch ? ' is-touch' : ''}`} style={fontStyles}>
+  return <PreviewProvider project={project} language={language} assetVersion={assetVersion} fonts={fonts}><div className={`app${shift ? ' is-shifting' : ''}${touch ? ' is-touch' : ''}${phone ? ' is-phone' : ''}`} style={fontStyles}>
     <header className="app-header">
       <div className="brand"><span className="brand-symbol"><img src={appIcon} alt="" aria-hidden="true" /></span><span>transplate<span className="brand-period">.</span></span><span className="preview-tag">DESKTOP</span></div>
       <div className="project-switcher">
@@ -784,7 +810,14 @@ export function App() {
         </div>
       </div>}
       <div className="header-actions">
-        {touch && project && <button className="icon-button" title="原稿内を検索" aria-label="原稿内を検索" onClick={() => setFind(value => value + 1)}><Search size={16} /></button>}
+        {touch && project && !phone && <button className="icon-button" title="原稿内を検索" aria-label="原稿内を検索" onClick={() => setFind(value => value + 1)}><Search size={16} /></button>}
+        {phone && <div className="phone-menu-anchor"><button className="icon-button phone-menu-button" aria-label="メニュー" aria-expanded={phoneMenu} onClick={() => setPhoneMenu(open => !open)}><MoreHorizontal size={18} /></button>
+          {phoneMenu && <div className="phone-menu" role="menu">
+            {project && <button role="menuitem" onClick={() => { setPhoneMenu(false); setFind(value => value + 1); }}><Search size={15} />原稿内を検索</button>}
+            {project && <button role="menuitem" disabled={!project.git.available || !!busy} onClick={() => { setPhoneMenu(false); showGit(); }}><GitCommitHorizontal size={15} />コミットするファイルを選ぶ</button>}
+            <button role="menuitem" disabled={!!busy || !api} onClick={() => { setPhoneMenu(false); setModal('clone'); }}><Github size={15} />GitHub から開く</button>
+            <button role="menuitem" onClick={() => { setPhoneMenu(false); setShowUpdates(true); }}><Settings size={15} />設定と更新</button>
+          </div>}</div>}
         {!web && <button className="quiet" disabled={!!busy || !api} onClick={() => void openProject()}><FolderOpen size={15} />開く</button>}
         <button className="icon-button" title={web ? 'GitHub から開く' : 'GitHub からクローン'} aria-label={web ? 'GitHub から開く' : 'GitHub からクローン'} disabled={!!busy || !api} onClick={() => setModal('clone')}><Github size={17} /></button>
         <div className="divider" />
@@ -871,18 +904,7 @@ export function App() {
               </article>
             </>}
           </div>
-          {touch && <div className="touch-toolbar" role="toolbar" aria-label="選択した文の操作">
-            <button aria-label="前の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(-1)}><ChevronUp size={18} /></button>
-            <button aria-label="次の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(1)}><ChevronDown size={18} /></button>
-            <span className="touch-divider" />
-            <button disabled={!selection || !!busy} onClick={() => void navigateSentence(0, true)}><Repeat2 size={17} /><span>反転</span></button>
-            {readingMode && mode !== 'tex' && <button disabled={!selection || !!busy} aria-pressed={!!selection && !!reading.isRead(selection)} onClick={toggleSelectedRead}>
-              {selection && reading.isRead(selection) ? <><CircleDashed size={17} /><span>未読に戻す</span></> : <><CircleCheck size={17} /><span>既読にして次へ</span></>}</button>}
-            <button disabled={!selection || !!busy} aria-pressed={!!selection && reviewMarks.isFlagged(selection)} onClick={toggleSelectedFlag}><Flag size={16} /><span>{selection && reviewMarks.isFlagged(selection) ? 'フラグを外す' : 'フラグ'}</span></button>
-            <button disabled={!selection} onClick={focusComment}><MessageSquare size={16} /><span>コメント</span></button>
-            <span className="touch-divider" />
-            <button aria-label="次のフラグへ" title="次のフラグへ" disabled={!flagPositions.length || !!busy} onClick={() => void goToFlag()}><Flag size={14} /><ChevronDown size={14} /></button>
-          </div>}
+          {touch && !phone && actionBar}
           {find > 0 && <FindBar scroller={documentArea} focusRequest={find} onClose={() => { setFind(0); focusDocument(); }} />}
           {handoff && handoffCount && <div className="handoff-bar" role="status">
             <Check size={14} aria-hidden="true" />
@@ -895,7 +917,12 @@ export function App() {
           <footer className="document-footer"><span><Circle size={7} fill="currentColor" />{mode === 'pdf' && pdf ? 'PDF' : mode === 'tex' ? 'TeX ソース' : '本文プレビュー'}</span><span className="footer-status">{paragraphs.length} 段落 · {names[language]}{flagPositions.length > 0 && <button className="footer-flags" title="次のフラグへ移動" disabled={!!busy} onClick={() => { focusDocument(); void goToFlag(); }}><Flag size={10} />フラグ残り {flagPositions.length} 文</button>}</span>{!web && <button disabled={!paragraphs.length || !!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setMode('pdf'); setNotice('PDF を更新しました'); })}><RefreshCw size={12} />ビルド</button>}</footer>
         </section>
 
-        <aside className="review-panel">
+        <aside className="review-panel" data-sheet={phone ? sheet : undefined} onFocus={phone ? event => { if ((event.target as Element).matches('textarea')) setSheet('compose'); } : undefined}>
+          {phone && <div className="sheet-top">
+            <button className="sheet-handle" aria-label={sheet === 'peek' ? '対訳とコメントを広げる' : '小さくする'} aria-expanded={sheet !== 'peek'} onClick={() => { if (sheet !== 'peek') (document.activeElement as HTMLElement | null)?.blur(); setSheet(sheet === 'peek' ? 'full' : 'peek'); }}><span /></button>
+            {actionBar}
+            {!selection && <p className="sheet-hint">文をタップして選びます。</p>}
+          </div>}
           <div className="review-tabs"><button className={sideTab === 'review' ? 'active' : ''} onClick={() => setSideTab('review')}><Languages size={15} />対訳と添削</button><button className={sideTab === 'comments' ? 'active' : ''} onClick={() => setSideTab('comments')}><MessageSquare size={14} />コメント<span>{project.comments.length}</span></button></div>
           {sideTab === 'review' ? selection ? <div className="review-content"><div className="review-context"><div className="review-heading"><span>選択した文章</span><button className="icon-button" title="選択を閉じる" onClick={() => setSelection(null)}><X size={14} /></button></div><div className="source-quote"><span className="language-badge">{selection.source.language.toUpperCase()}</span><p className="manuscript-prose" lang={selection.source.language}>{selection.quote}</p></div><div className="source-location" title={selection.source.file}>{selection.source.file.split('/').at(-1)}:{selection.source.line}<button title="原稿の段落を表示" onClick={() => focusParagraph(selection.source)}><ArrowUpRight size={12} /></button></div>
               <div className="translation-heading"><span><Languages size={14} />{names[other]}の対応する文</span><span className={`match-badge ${selection.match}`}>{selection.match === 'confirmed' ? '確認済み' : selection.match === 'marker' ? '対応 ID' : selection.match === 'estimated' ? '推定対応' : '未対応'}</span></div>

@@ -149,7 +149,8 @@ try {
   assert.deepEqual(fake.log().slice(0, 2), ['review: 原稿に添削コメントを追加', 'coauthor: note']);
   assert.doesNotMatch(await sync.innerText(), /\d/);
   assert.deepEqual(errors, []);
-  console.log('Web smoke passed: GitHub open, touch review, offline comments and Sync. Screenshots: artifacts/web-ipad.png, artifacts/web-ipad-portrait.png');
+  await checkPhone();
+  console.log('Web smoke passed: GitHub open, touch review, offline comments and Sync on iPad and iPhone. Screenshots: artifacts/web-ipad.png, artifacts/web-ipad-portrait.png, artifacts/web-iphone.png, artifacts/web-iphone-full.png');
 } catch (error) {
   console.error('Page:', (await page.locator('body').innerText().catch(() => '')).slice(-800), errors);
   await page.screenshot({ path: 'artifacts/web-failure.png' }).catch(() => {});
@@ -158,3 +159,64 @@ try {
   await browser.close();
   await new Promise(resolve => server.httpServer.close(resolve));
 }
+
+/** iPhone, portrait: one column, a bottom sheet with the essential actions, and Sync. */
+async function checkPhone() {
+  const phone = await browser.newContext({ ...devices['iPhone 15'] });
+  await phone.addInitScript(() => localStorage.setItem('transplate.githubApi', '/__github'));
+  const page = await phone.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.goto('http://127.0.0.1:4174/');
+    await page.getByRole('button', { name: 'GitHub のリポジトリを開く' }).tap();
+    await page.getByLabel('アクセストークン').fill('github_pat_test');
+    await page.getByRole('button', { name: '保存して一覧を読み込む' }).tap();
+    await page.getByLabel('リポジトリ一覧', { exact: true }).selectOption('owner/paper');
+    await page.getByRole('button', { name: 'ダウンロードして開く' }).tap();
+    const sentence = index => page.locator('[data-paragraph]').nth(1).locator(`[data-sentence="${index}"]`);
+    await sentence(0).waitFor();
+    // One column: no outline beside the text, and the review panel is a sheet showing only the essentials.
+    const sheet = page.locator('.review-panel');
+    assert.equal(await sheet.getAttribute('data-sheet'), 'peek');
+    assert.ok((await page.locator('.paper').boundingBox()).width > 340);
+    await sentence(0).tap();
+    await sentence(0).and(page.locator('[data-selected="true"]')).waitFor();
+    await sheet.locator('.translation-card').waitFor();
+    const toolbar = page.getByRole('toolbar', { name: '選択した文の操作' });
+    await toolbar.getByRole('button', { name: '反転' }).tap();
+    await page.locator('.sentence-flipped').waitFor();
+    await toolbar.getByRole('button', { name: '反転' }).tap();
+    await toolbar.getByRole('button', { name: '既読にして次へ' }).tap();
+    await sentence(1).and(page.locator('[data-selected="true"]')).waitFor();
+    await toolbar.getByRole('button', { name: 'フラグ', exact: true }).tap();
+    await sentence(1).and(page.locator('.sentence-flagged')).waitFor();
+    await page.screenshot({ path: 'artifacts/web-iphone.png' });
+    await toolbar.getByRole('button', { name: 'コメント' }).tap();
+    assert.equal(await sheet.getAttribute('data-sheet'), 'compose');
+    await page.getByLabel('添削コメント', { exact: true }).fill('スマホから。');
+    await page.getByRole('button', { name: 'コメントを追加', exact: true }).tap();
+    await sentence(1).and(page.locator('.sentence-commented')).waitFor();
+    await page.waitForFunction(() => document.querySelector('.review-panel')?.getAttribute('data-sheet') === 'peek');
+    // Saving moves on; come back to the commented sentence and open the whole sheet.
+    await sentence(1).tap();
+    await page.getByRole('button', { name: '対訳とコメントを広げる' }).tap();
+    await page.getByLabel('選択した文のコメント').waitFor();
+    await page.screenshot({ path: 'artifacts/web-iphone-full.png' });
+    await page.getByRole('button', { name: '小さくする' }).tap();
+    await page.locator('.header-actions').getByRole('button', { name: /^Sync/ }).tap();
+    await page.getByText('同期しました', { exact: true }).waitFor();
+    assert.ok([...fake.files().keys()].some(file => fake.read(file)?.includes('%> スマホから。')));
+    // The remaining features are in the menu; settings fill the screen.
+    await page.getByRole('button', { name: 'メニュー' }).tap();
+    await page.getByRole('menuitem', { name: '設定と更新' }).tap();
+    const settings = page.getByRole('dialog', { name: '設定と更新' });
+    assert.ok((await settings.boundingBox()).width >= 390);
+    await settings.getByRole('button', { name: '設定を閉じる' }).tap();
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    await page.screenshot({ path: 'artifacts/web-iphone-failure.png' }).catch(() => {});
+    throw error;
+  } finally { await phone.close(); }
+}
+
