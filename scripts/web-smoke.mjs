@@ -114,11 +114,20 @@ try {
   assert.equal(await sentence(0).evaluate(node => node.classList.contains('sentence-unread')), false);
   await toolbar.getByRole('button', { name: 'フラグ', exact: true }).tap();
   await sentence(1).and(page.locator('.sentence-flagged')).waitFor();
+  // The panel starts closed, leaving the manuscript the whole width; the comment button opens it until saved.
+  const workspace = page.locator('.workspace');
+  assert.ok(await workspace.evaluate(node => node.classList.contains('review-closed')));
   await toolbar.getByRole('button', { name: 'コメント' }).tap();
   const composer = page.getByLabel('添削コメント', { exact: true });
+  await page.waitForFunction(() => !document.querySelector('.workspace.review-closed'));
   await composer.fill('目的を先に述べてください。');
   await page.getByRole('button', { name: 'コメントを追加', exact: true }).tap();
   await sentence(1).and(page.locator('.sentence-commented')).waitFor();
+  await page.waitForFunction(() => !!document.querySelector('.workspace.review-closed'));
+  await page.getByRole('button', { name: '対訳とコメントの欄を開く' }).tap();
+  await page.locator('.review-panel .review-tabs').waitFor();
+  await page.getByRole('button', { name: '対訳とコメントの欄を閉じる' }).tap();
+  await page.waitForFunction(() => !!document.querySelector('.workspace.review-closed'));
   const sync = page.locator('.header-actions').getByRole('button', { name: /^Sync/ });
   assert.match(await sync.innerText(), /1/);
 
@@ -164,6 +173,12 @@ try {
   assert.ok(resolved.includes('%> coauthor on web') && resolved.includes('%> 競合の確認。'), resolved);
   assert.deepEqual(errors, []);
   await checkPhone();
+  // The iPad gets the comment written on the iPhone with its next Sync.
+  await sync.tap();
+  await page.getByText('同期しました', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '対訳とコメントの欄を開く' }).tap();
+  await page.locator('.review-tabs button').filter({ hasText: 'コメント' }).tap();
+  await page.locator('.comment-body').filter({ hasText: 'スマホから。' }).waitFor();
   console.log('Web smoke passed: GitHub open, touch review, offline comments and Sync on iPad and iPhone. Screenshots: artifacts/web-ipad.png, artifacts/web-ipad-portrait.png, artifacts/web-iphone.png, artifacts/web-iphone-full.png');
 } catch (error) {
   console.error('Page:', (await page.locator('body').innerText().catch(() => '')).slice(-800), errors);

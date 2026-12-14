@@ -440,3 +440,12 @@
   .is-phone .welcome h1{font-size:34px}
   .is-phone .welcome-example,.is-phone .welcome-bottom{display:none}
 }
+
+/* iPad: the review panel can be closed so the manuscript takes the whole width. Closed, it stays in the page
+   (invisible) so the comment button can still focus its input and open it within the tap. */
+.is-touch .workspace{position:relative}
+.is-touch .workspace.review-closed{grid-template-columns:221px minmax(0,1fr)}
+.is-touch .workspace.review-closed>.review-panel{position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+@media (max-width:1200px){.is-touch .workspace.review-closed{grid-template-columns:190px minmax(0,1fr)}}
+@media (max-width:1100px){.is-touch .workspace.review-closed{grid-template-columns:minmax(0,1fr)}}
+@media (min-width:1600px){.is-touch .workspace.review-closed{grid-template-columns:244px minmax(0,1fr)}}

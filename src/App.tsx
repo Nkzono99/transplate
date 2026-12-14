@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronUp, MoreHorizontal, ListTree, Search, Repeat2, CircleCheck, CircleDashed, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronUp, MoreHorizontal, ListTree, Search, Repeat2, CircleCheck, CircleDashed, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand, PullMode } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
@@ -137,6 +137,13 @@ export function App() {
   const phoneRef = useRef(phone); phoneRef.current = phone;
   const [sheet, setSheet] = useState<Sheet>('peek');
   const [phoneMenu, setPhoneMenu] = useState(false);
+  /** iPad: the translation and comment panel is closed by default, leaving the manuscript the whole width. */
+  const tablet = touch && !phone;
+  const [reviewOpen, setReviewOpen] = useState(() => (localStorage.getItem('transplate.reviewPanel') ?? (touch ? 'closed' : 'open')) === 'open');
+  /** Opened only to write a comment; it closes again once the comment is saved. */
+  const reviewTemporary = useRef(false);
+  const tabletRef = useRef(tablet); tabletRef.current = tablet;
+  const reviewOpenRef = useRef(reviewOpen); reviewOpenRef.current = reviewOpen;
   const focusDocument = useCallback(() => {
     if (commentHost && !document.hasFocus()) void api?.focusReviewWindow('document').catch(() => {});
     documentArea.current?.focus({ preventScroll: true });
@@ -144,6 +151,7 @@ export function App() {
   const focusComment = useCallback(() => {
     // Focus inside the tap itself, so iOS opens the keyboard; the sheet grows when the input gains focus.
     if (phoneRef.current) setSheet('compose');
+    if (tabletRef.current && !reviewOpenRef.current) { reviewTemporary.current = true; setReviewOpen(true); }
     const input = selectionInput.current;
     if (input) {
       input.focus({ preventScroll: true });
@@ -293,6 +301,7 @@ export function App() {
   useEffect(() => { localStorage.setItem('transplate.focusCommentOnSelect', String(focusCommentOnSelect)); }, [focusCommentOnSelect]);
   useEffect(() => { localStorage.setItem('transplate.pushAfterCommit', String(pushAfterCommit)); }, [pushAfterCommit]);
   useEffect(() => { localStorage.setItem('transplate.gitSync', String(gitSync)); }, [gitSync]);
+  useEffect(() => { if (!reviewTemporary.current) localStorage.setItem('transplate.reviewPanel', reviewOpen ? 'open' : 'closed'); }, [reviewOpen]);
   useEffect(() => { localStorage.setItem('transplate.syncRebase', String(syncRebase)); }, [syncRebase]);
   useEffect(() => { localStorage.setItem('transplate.readingMode', String(readingMode)); }, [readingMode]);
   useEffect(() => { localStorage.setItem('transplate.quickComments', JSON.stringify(quickComments)); }, [quickComments]);
@@ -607,6 +616,7 @@ export function App() {
       scheduleViewSave();
       setProject(p);
       setNotice(`${names[selected.source.language]}の TeX にコメントを保存しました`);
+      if (reviewTemporary.current) { reviewTemporary.current = false; setReviewOpen(false); }
       if (draftUnchanged && sequence.current === selectionSequence && !document.querySelector('[role="dialog"]')) {
         focusDocument();
         afterSave.current = inSweep ? 'flag' : 'next';
@@ -674,10 +684,14 @@ export function App() {
     let current = await perform('状態を確認', () => api.refresh(), p => setProject(p));
     if (!current) return;
     // The browser version merges remote changes under uncommitted ones, so it brings them in first.
+    /** Whether anything came in from the remote, such as comments written on another device. */
+    let received = false;
+    const took = (output: string) => { if (!/Already up to date/i.test(output)) received = true; };
     if (web && current.git.upstream) {
       const pulled = await pullStep();
       if (!pulled) return;
       if (pulled.conflict) { syncing.current = true; return; }
+      took(pulled.output);
       current = pulled.project;
     }
     const files = reviewedFiles(current);
@@ -695,9 +709,10 @@ export function App() {
       const pulled = await pullStep(syncRebase ? 'rebase' : undefined);
       if (!pulled) return;
       if (pulled.diverged || pulled.conflict) { syncing.current = true; return; }
+      took(pulled.output);
       current = pulled.project;
     }
-    await finishSync(current, !!files.length);
+    await finishSync(current, !!files.length || received);
   }
   async function finishSync(current: Project, committed: boolean, done = '同期しました') {
     syncing.current = false;
@@ -857,6 +872,7 @@ export function App() {
       </div>}
       <div className="header-actions">
         {touch && project && !phone && <button className="icon-button" title="原稿内を検索" aria-label="原稿内を検索" onClick={() => setFind(value => value + 1)}><Search size={16} /></button>}
+        {tablet && project && <button className="icon-button" title={reviewOpen ? '対訳とコメントの欄を閉じる' : '対訳とコメントの欄を開く'} aria-label={reviewOpen ? '対訳とコメントの欄を閉じる' : '対訳とコメントの欄を開く'} aria-pressed={reviewOpen} onClick={() => { reviewTemporary.current = false; setReviewOpen(open => !open); }}>{reviewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>}
         {phone && <div className="phone-menu-anchor"><button className="icon-button phone-menu-button" aria-label="メニュー" aria-expanded={phoneMenu} onClick={() => setPhoneMenu(open => !open)}><MoreHorizontal size={18} /></button>
           {phoneMenu && <div className="phone-menu" role="menu">
             {project && <button role="menuitem" onClick={() => { setPhoneMenu(false); setFind(value => value + 1); }}><Search size={15} />原稿内を検索</button>}
@@ -909,7 +925,7 @@ export function App() {
       <div className="welcome-example"><div className="example-label"><span>日本語原稿</span><span>{touch ? 'タップで選択 · 下のボタンで反転' : '左クリックで選択 · 右クリックで反転'}</span></div><p>本研究では、<mark>境界条件が計算結果に与える影響</mark>を調べた。</p><div className="example-translation"><Languages size={17} /><div><small>ENGLISH · 対応する文章</small><p>We examine the effect of boundary conditions on the simulation results.</p></div></div><div className="example-foot"><MessageSquare size={14} />コメントは、いま読んでいる言語の TeX 原稿に。</div></div>
       <button className="quiet" onClick={() => setShowUpdates(true)}><Settings size={14} />設定と更新</button><div className="welcome-bottom"><span>01 <strong>TeX をレンダリング</strong></span><span>02 <strong>{touch ? 'タップして対訳を確認' : '右クリックで対訳を確認'}</strong></span><span>03 <strong>添削して Git へ</strong></span></div>
     </main> : <>
-      <main className={`workspace${outlineOpen ? ' outline-open' : ''}`}>
+      <main className={`workspace${outlineOpen ? ' outline-open' : ''}${tablet && !reviewOpen ? ' review-closed' : ''}`}>
         <aside className="sidebar" onClick={event => { if ((event.target as Element).closest('.outline button')) setOutlineOpen(false); }}>
           <div className="sidebar-label">
             MANUSCRIPT
@@ -975,7 +991,11 @@ export function App() {
           <footer className="document-footer"><span><Circle size={7} fill="currentColor" />{mode === 'pdf' && pdf ? 'PDF' : mode === 'tex' ? 'TeX ソース' : '本文プレビュー'}</span><span className="footer-status">{paragraphs.length} 段落 · {names[language]}{flagPositions.length > 0 && <button className="footer-flags" title="次のフラグへ移動" disabled={!!busy} onClick={() => { focusDocument(); void goToFlag(); }}><Flag size={10} />フラグ残り {flagPositions.length} 文</button>}</span>{!web && <button disabled={!paragraphs.length || !!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setMode('pdf'); setNotice('PDF を更新しました'); })}><RefreshCw size={12} />ビルド</button>}</footer>
         </section>
 
-        <aside className="review-panel" data-sheet={phone ? sheet : undefined} onFocus={phone ? event => { if ((event.target as Element).matches('textarea')) setSheet('compose'); } : undefined}>
+        <aside className="review-panel" data-sheet={phone ? sheet : undefined} onFocus={event => {
+          if (!(event.target as Element).matches('textarea')) return;
+          if (phone) setSheet('compose');
+          if (tablet && !reviewOpen) { reviewTemporary.current = true; setReviewOpen(true); }
+        }}>
           {phone && <div className="sheet-top">
             <button className="sheet-handle" aria-label={sheet === 'peek' ? '対訳とコメントを広げる' : '小さくする'} aria-expanded={sheet !== 'peek'} onClick={() => { if (sheet !== 'peek') (document.activeElement as HTMLElement | null)?.blur(); setSheet(sheet === 'peek' ? 'full' : 'peek'); }}><span /></button>
             {actionBar}
