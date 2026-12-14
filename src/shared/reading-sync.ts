@@ -7,7 +7,7 @@ import type { Language, ManuscriptHeading, Paragraph, Project } from './types';
  * known to correspond: confirmed pairs and pair IDs, shared `\label`s, numbered headings and input files.
  */
 type Anchor = { source: number; target: number };
-interface Layout { paragraphs: Paragraph[]; start: Map<string, number>; weight: number[]; total: number }
+interface Layout { paragraphs: Paragraph[]; start: Map<string, number>; index: Map<string, number>; weight: number[]; total: number }
 interface Mapping { anchors: Anchor[]; source: Layout; target: Layout }
 
 const mappings = new WeakMap<Project, Partial<Record<Language, Mapping>>>();
@@ -19,10 +19,10 @@ function weightOf(paragraph: Paragraph, language: Language) {
 }
 
 function layout(paragraphs: Paragraph[], language: Language): Layout {
-  const start = new Map<string, number>(), weight: number[] = [];
+  const start = new Map<string, number>(), index = new Map<string, number>(), weight: number[] = [];
   let total = 0;
-  for (const paragraph of paragraphs) { start.set(paragraph.id, total); const w = weightOf(paragraph, language); weight.push(w); total += w; }
-  return { paragraphs, start, weight, total };
+  paragraphs.forEach((paragraph, i) => { start.set(paragraph.id, total); index.set(paragraph.id, i); const w = weightOf(paragraph, language); weight.push(w); total += w; });
+  return { paragraphs, start, index, weight, total };
 }
 
 /**
@@ -83,9 +83,9 @@ function mapping(project: Project, from: Language): Mapping {
   const source = layout(sourceDoc.paragraphs, from), target = layout(targetDoc.paragraphs, to);
   const anchors: Anchor[] = [{ source: 0, target: 0 }, { source: source.total, target: target.total }];
   const add = (a?: number, b?: number) => { if (a !== undefined && b !== undefined) anchors.push({ source: a, target: b }); };
-  const end = (at: Layout, id: string) => { const index = at.paragraphs.findIndex(p => p.id === id); return at.start.get(id)! + at.weight[index]; };
+  const end = (at: Layout, id: string) => at.start.get(id)! + at.weight[at.index.get(id)!];
 
-  // Confirmed pairs and pair IDs.
+  // Confirmed pairs and pair IDs; the ordinal estimate is what this mapping replaces, so it is not an anchor.
   for (const paragraph of source.paragraphs) {
     const counterpart = findCounterpart(paragraph, target.paragraphs, project.alignments);
     if (counterpart.target && counterpart.match !== 'estimated') {
@@ -122,18 +122,41 @@ function mapping(project: Project, from: Language): Mapping {
   return result;
 }
 
-/** The paragraph and fraction of it in the other language that corresponds to `progress` through `paragraphId`. */
-export function correspondingPosition(project: Project, from: Language, paragraphId: string, progress: number) {
-  const { anchors, source, target } = mapping(project, from);
-  const index = source.paragraphs.findIndex(p => p.id === paragraphId);
-  if (index < 0 || !target.paragraphs.length) return;
-  const x = source.start.get(paragraphId)! + source.weight[index] * Math.min(1, Math.max(0, progress));
+function interpolate(anchors: Anchor[], x: number) {
   let upper = anchors.findIndex(anchor => anchor.source > x);
   if (upper < 0) upper = anchors.length - 1;
   const a = anchors[Math.max(0, upper - 1)], b = anchors[upper];
-  const y = b.source > a.source ? a.target + (x - a.source) / (b.source - a.source) * (b.target - a.target) : a.target;
-  let low = 0, high = target.paragraphs.length - 1;
-  while (low < high) { const middle = (low + high + 1) >> 1; if (target.start.get(target.paragraphs[middle].id)! <= y) low = middle; else high = middle - 1; }
-  const paragraph = target.paragraphs[low];
-  return { id: paragraph.id, progress: Math.min(1, Math.max(0, (y - target.start.get(paragraph.id)!) / target.weight[low])) };
+  return b.source > a.source ? a.target + (x - a.source) / (b.source - a.source) * (b.target - a.target) : a.target;
+}
+function paragraphAt(at: Layout, y: number) {
+  let low = 0, high = at.paragraphs.length - 1;
+  while (low < high) { const middle = (low + high + 1) >> 1; if (at.start.get(at.paragraphs[middle].id)! <= y) low = middle; else high = middle - 1; }
+  return low;
+}
+
+/** The paragraph and fraction of it in the other language that corresponds to `progress` through `paragraphId`. */
+export function correspondingPosition(project: Project, from: Language, paragraphId: string, progress: number) {
+  const { anchors, source, target } = mapping(project, from);
+  const index = source.index.get(paragraphId);
+  if (index === undefined || !target.paragraphs.length) return;
+  const y = interpolate(anchors, source.start.get(paragraphId)! + source.weight[index] * Math.min(1, Math.max(0, progress)));
+  const found = paragraphAt(target, y), paragraph = target.paragraphs[found];
+  return { id: paragraph.id, progress: Math.min(1, Math.max(0, (y - target.start.get(paragraph.id)!) / target.weight[found])) };
+}
+
+/** The paragraph of the other language that covers most of where `paragraph` maps to; an estimate like the ordinal one it replaces. */
+export function estimatedCounterpart(project: Project, paragraph: Paragraph): Paragraph | undefined {
+  const { anchors, source, target } = mapping(project, paragraph.language);
+  const index = source.index.get(paragraph.id);
+  if (index === undefined || !target.paragraphs.length) return;
+  const start = source.start.get(paragraph.id)!;
+  const from = interpolate(anchors, start), to = interpolate(anchors, start + source.weight[index]);
+  let best = paragraphAt(target, from), overlap = 0;
+  for (let i = best; i < target.paragraphs.length; i++) {
+    const begin = target.start.get(target.paragraphs[i].id)!, end = begin + target.weight[i];
+    if (begin >= to) break;
+    const covered = Math.min(end, to) - Math.max(begin, from);
+    if (covered > overlap) { overlap = covered; best = i; }
+  }
+  return target.paragraphs[best];
 }

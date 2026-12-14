@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { correspondingPosition } from '../src/shared/reading-sync';
+import { correspondingPosition, estimatedCounterpart } from '../src/shared/reading-sync';
+import { selectParagraph } from '../src/shared/review-selection';
 import type { Language, ManuscriptHeading, Paragraph, Project } from '../src/shared/types';
 
 function document(language: Language, sections: string[][]) {
@@ -27,4 +28,9 @@ test('a reading position follows shared labels when the translation splits parag
   const positions = ja.paragraphs.map(p => correspondingPosition(project, 'ja', p.id, .5)!).map(p => en.paragraphs.findIndex(q => q.id === p.id) + p.progress);
   assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
   assert.equal(correspondingPosition(project, 'en', 'en:1:0', 0)!.id, 'ja:2:0');
+  // Flipping uses the same estimate instead of the paragraph with the same ordinal (here en has none).
+  assert.equal(estimatedCounterpart(project, ja.paragraphs[5])?.id, 'en:1:0');
+  const selection = selectParagraph(project, { language: 'ja', paragraphId: 'ja:2:0', quote: '' });
+  assert.equal(selection.target?.id, 'en:1:0');
+  assert.equal(selection.match, 'estimated');
 });

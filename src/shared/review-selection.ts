@@ -1,4 +1,5 @@
 import type { Alignment, DocumentInfo, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, SentenceMatch, TexContext } from './types';
+import { estimatedCounterpart } from './reading-sync';
 import { normalize, readable } from './manuscript-text';
 import { alignSentences, splitSentences, type Sentence } from './sentences';
 import { expandTexMacros, resolveTexReferences } from './tex';
@@ -118,7 +119,8 @@ export function selectionComments(doc: DocumentInfo, comments: ReviewComment[], 
   });
 }
 
-export function findCounterpart(source: Paragraph, other: Paragraph[], alignments: Alignment[]): Pick<SelectionResult, 'target' | 'match'> {
+/** `estimate` replaces the same-file, same-position guess when the caller can place paragraphs better (see reading-sync). */
+export function findCounterpart(source: Paragraph, other: Paragraph[], alignments: Alignment[], estimate?: (source: Paragraph) => Paragraph | undefined): Pick<SelectionResult, 'target' | 'match'> {
   const saved = alignments.find(a => (a.source === source.id && a.sourceHash === source.hash) || (a.target === source.id && a.targetHash === source.hash));
   if (saved) {
     const target = other.find(p => p.id === (saved.source === source.id ? saved.target : saved.source) && p.hash === (saved.source === source.id ? saved.targetHash : saved.sourceHash));
@@ -126,12 +128,12 @@ export function findCounterpart(source: Paragraph, other: Paragraph[], alignment
   }
   const marked = source.marker && other.filter(p => p.marker === source.marker);
   if (marked && marked.length === 1) return { target: marked[0], match: 'marker' };
-  const target = other.find(p => p.key === source.key && p.ordinal === source.ordinal);
+  const target = estimate ? estimate(source) : other.find(p => p.key === source.key && p.ordinal === source.ordinal);
   return { target, match: target ? 'estimated' : 'none' };
 }
 
-export function resolveSelection(source: Paragraph, other: Paragraph[], alignments: Alignment[], request: SelectionRequest, location: SelectionResult['location'] = 'paragraph', context?: TexContext): SelectionResult {
-    const counterpart = findCounterpart(source, other, alignments);
+export function resolveSelection(source: Paragraph, other: Paragraph[], alignments: Alignment[], request: SelectionRequest, location: SelectionResult['location'] = 'paragraph', context?: TexContext, estimate?: (source: Paragraph) => Paragraph | undefined): SelectionResult {
+    const counterpart = findCounterpart(source, other, alignments, estimate);
     const cached = dataFor(source);
     const textOf = (raw: string) => readable(resolveTexReferences(expandTexMacros(raw, context?.macros), context?.references));
     const sourceSentences = cached.sentences;
@@ -155,5 +157,5 @@ export function selectParagraph(project: Project, request: SelectionRequest): Se
   if (!index) { index = new Map([...project.documents.ja.paragraphs, ...project.documents.en.paragraphs].map(p => [p.id, p])); paragraphIndexes.set(project, index); }
   const source = request.paragraphId ? index.get(request.paragraphId) : undefined;
   if (!source || source.language !== request.language) throw new Error('段落を選び直してください。');
-  return resolveSelection(source, project.documents[request.language === 'ja' ? 'en' : 'ja'].paragraphs, project.alignments, request, 'paragraph', project.documents[request.language].tex);
+  return resolveSelection(source, project.documents[request.language === 'ja' ? 'en' : 'ja'].paragraphs, project.alignments, request, 'paragraph', project.documents[request.language].tex, paragraph => estimatedCounterpart(project, paragraph));
 }

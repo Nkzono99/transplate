@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { run } from './process';
 import { parse } from 'smol-toml';
 import type { Alignment, CommentRequest, FigureRequest, FigureAsset, Language, Project, PullMode, PullResult, SelectionRequest, SelectionResult } from '../src/shared/types';
+import { estimatedCounterpart } from '../src/shared/reading-sync';
 import { commentBlocks, hash, inside, isReviewLine, matchSelection, portable, readManuscript } from './manuscript';
 import * as repository from './git';
 import { resolveSelection } from '../src/shared/review-selection';
@@ -173,7 +174,7 @@ export class ProjectService {
       try { source = matchSelection(document.paragraphs, request.quote, candidates); location = candidates?.size ? 'synctex' : 'text'; }
       catch { source = matchSelection(document.paragraphs, request.quote); location = 'text'; }
     }
-    return resolveSelection(source, other, project.alignments, request, location, document.tex);
+    return resolveSelection(source, other, project.alignments, request, location, document.tex, paragraph => estimatedCounterpart(project, paragraph));
   }
 
   private async synctexCandidates(main: string, pdf: string, page: number, paragraphs: Project['documents']['ja']['paragraphs']) {
