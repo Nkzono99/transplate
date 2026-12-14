@@ -757,7 +757,7 @@ async function checkGitReview() {
 }
 
 async function checkSync() {
-  // Sync commits reviewed files, asks how to bring in a diverged remote, then pushes.
+  // Sync commits reviewed files, rebases onto a diverged remote by itself, then pushes.
   const other = path.join(base, 'other');
   execFileSync('git', ['clone', path.join(base, 'remote.git'), other], { windowsHide: true, stdio: 'ignore' });
   const remote = args => execFileSync('git', args, { cwd: other, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -775,8 +775,8 @@ async function checkSync() {
   };
   await toggle(true);
   await window.locator('.header-actions').getByRole('button', { name: /^Sync/ }).click();
-  await window.getByRole('button', { name: 'マージで取り込む', exact: true }).click();
   await window.getByText('同期しました', { exact: true }).waitFor();
+  assert.equal(git(['rev-list', '--merges', '--count', 'HEAD']).trim(), '0');
   assert.equal(git(['status', '--porcelain']).trim(), '');
   assert.equal(git(['rev-parse', '@{u}']), git(['rev-parse', 'HEAD']));
   assert.match(git(['log', '--format=%s', '-4']), /coauthor: add notes[\s\S]*review:|review:[\s\S]*coauthor: add notes/);

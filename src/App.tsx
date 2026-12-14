@@ -65,6 +65,8 @@ export function App() {
   const [pushAfterCommit, setPushAfterCommit] = useState(() => localStorage.getItem('transplate.pushAfterCommit') !== 'false');
   /** One Sync button in place of Pull and Commit & Push. */
   const [gitSync, setGitSync] = useState(() => localStorage.getItem('transplate.gitSync') === 'true');
+  /** Sync rebases a diverged history by itself; a conflict aborts it and restores the branch. */
+  const [syncRebase, setSyncRebase] = useState(() => localStorage.getItem('transplate.syncRebase') !== 'false');
   /** Set while Sync waits for the reader to choose merge or rebase; the push follows the chosen pull. */
   const syncing = useRef(false);
   const [readingMode, setReadingMode] = useState(() => localStorage.getItem('transplate.readingMode') === 'true');
@@ -261,6 +263,7 @@ export function App() {
   useEffect(() => { localStorage.setItem('transplate.focusCommentOnSelect', String(focusCommentOnSelect)); }, [focusCommentOnSelect]);
   useEffect(() => { localStorage.setItem('transplate.pushAfterCommit', String(pushAfterCommit)); }, [pushAfterCommit]);
   useEffect(() => { localStorage.setItem('transplate.gitSync', String(gitSync)); }, [gitSync]);
+  useEffect(() => { localStorage.setItem('transplate.syncRebase', String(syncRebase)); }, [syncRebase]);
   useEffect(() => { localStorage.setItem('transplate.readingMode', String(readingMode)); }, [readingMode]);
   useEffect(() => { localStorage.setItem('transplate.quickComments', JSON.stringify(quickComments)); }, [quickComments]);
   useEffect(() => { if (api) api.recent().then(setRecentProjects).catch(() => {}); }, [project?.root]);
@@ -627,7 +630,8 @@ export function App() {
       current = committed.project;
     }
     if (current.git.upstream) {
-      const pulled = await pullStep();
+      // With automatic rebase a fast-forward still happens as usual; only a diverged history is rebased.
+      const pulled = await pullStep(syncRebase ? 'rebase' : undefined);
       if (!pulled) return;
       if (pulled.diverged) { syncing.current = true; return; }
       current = pulled.project;
@@ -889,7 +893,7 @@ export function App() {
       readingMenu.trigger.focus({ preventScroll: true });
       setReadingMenu(null);
     }}>この章・節を未読に戻す</button></div>}
-    {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} interaction={interaction} onInteractionChange={setInteraction} fonts={fonts} onFontChange={setFonts} quickComments={quickComments} onQuickCommentsChange={setQuickComments} gitSync={gitSync} onGitSyncChange={setGitSync} pushAfterCommit={pushAfterCommit} onPushAfterCommitChange={setPushAfterCommit} readingMode={readingMode} onReadingModeChange={enabled => { setReadingMode(enabled); if (enabled) setMode('reader'); }} />}
+    {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} interaction={interaction} onInteractionChange={setInteraction} fonts={fonts} onFontChange={setFonts} quickComments={quickComments} onQuickCommentsChange={setQuickComments} gitSync={gitSync} onGitSyncChange={setGitSync} syncRebase={syncRebase} onSyncRebaseChange={setSyncRebase} pushAfterCommit={pushAfterCommit} onPushAfterCommitChange={setPushAfterCommit} readingMode={readingMode} onReadingModeChange={enabled => { setReadingMode(enabled); if (enabled) setMode('reader'); }} />}
     {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setModal(null); }}><section className={`modal ${modal === 'git' ? 'git-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'clone' ? 'GitHub からクローン' : modal === 'git' ? 'Commit & Push' : '実行ログ'}><div className="modal-heading"><h2>{modal === 'clone' ? <><Github size={20} />GitHub からクローン</> : modal === 'git' ? <><GitCommitHorizontal size={21} />Commit & Push</> : '実行ログ'}</h2><button className="icon-button" aria-label="閉じる" disabled={!!busy} onClick={() => setModal(null)}><X size={18} /></button></div>
       {modal === 'clone' && api ? <CloneForm api={api} busy={!!busy} url={cloneURL} onURLChange={setCloneURL} onClone={request => {
         void perform('クローン中', () => api.clone(request), p => { if (p) { rememberView(); displayProject(p); } });

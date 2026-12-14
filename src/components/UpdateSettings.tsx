@@ -30,7 +30,7 @@ function Toggle({ title, description, toggle }: { title: string; description?: s
   return <label className="setting-toggle"><input type="checkbox" role="switch" aria-label={title} checked={toggle.checked} disabled={toggle.disabled} onChange={event => toggle.onChange(event.target.checked)} /><span>{description}</span></label>;
 }
 
-export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSelect, onFocusCommentChange, interaction, onInteractionChange, fonts, onFontChange, quickComments, onQuickCommentsChange, readingMode, onReadingModeChange, gitSync, onGitSyncChange, pushAfterCommit, onPushAfterCommitChange }: {
+export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSelect, onFocusCommentChange, interaction, onInteractionChange, fonts, onFontChange, quickComments, onQuickCommentsChange, readingMode, onReadingModeChange, gitSync, onGitSyncChange, syncRebase, onSyncRebaseChange, pushAfterCommit, onPushAfterCommitChange }: {
   state: UpdateState | null; close: () => void; prepare: () => void; busy: boolean;
   focusCommentOnSelect: boolean; onFocusCommentChange: (enabled: boolean) => void;
   interaction: InteractionSettings; onInteractionChange: (value: InteractionSettings) => void;
@@ -38,6 +38,7 @@ export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSele
   quickComments: string[]; onQuickCommentsChange(value: string[]): void;
   readingMode: boolean; onReadingModeChange(enabled: boolean): void;
   gitSync: boolean; onGitSyncChange(enabled: boolean): void;
+  syncRebase: boolean; onSyncRebaseChange(enabled: boolean): void;
   pushAfterCommit: boolean; onPushAfterCommitChange(enabled: boolean): void;
 }) {
   const [error, setError] = useState('');
@@ -91,6 +92,8 @@ export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSele
       modified: !pushAfterCommit, reset: () => onPushAfterCommitChange(true), toggle: { checked: pushAfterCommit, onChange: onPushAfterCommitChange } },
     { id: 'git-sync', section: 'git', title: 'Git を Sync ボタンにまとめる', description: 'Pull と Commit & Push の代わりに Sync を表示します。添削した原稿と対応情報をコミットし、取り込んでから Push します。履歴が分かれたときは取り込み方を選べます。', keywords: 'git sync pull push 同期',
       modified: gitSync, reset: () => onGitSyncChange(false), toggle: { checked: gitSync, onChange: onGitSyncChange } },
+    { id: 'sync-rebase', section: 'git', title: 'Sync で履歴が分かれたら自動でリベースする', description: 'ローカルとリモートの両方に新しいコミットがあるとき、Sync がそのままリベースして Push します。競合したらリベースを中止して元に戻します。オフにすると、毎回マージかリベースかを選びます。', keywords: 'git sync rebase merge リベース マージ 競合 conflict',
+      modified: !syncRebase, reset: () => onSyncRebaseChange(true), toggle: { checked: syncRebase, onChange: onSyncRebaseChange } },
     { id: 'update-status', section: 'updates', title: 'バージョン', keywords: 'update version 更新 バージョン ダウンロード',
       control: <div className={`update-status ${state?.phase === 'error' ? 'update-error' : ''}`} role="status">
         <p className="update-version">Transplate <strong>{state?.version ?? '…'}</strong><span>{state?.phase === 'unsupported' ? '開発版・フォルダー版' : 'Windows · ユーザー用インストール'}</span></p>
