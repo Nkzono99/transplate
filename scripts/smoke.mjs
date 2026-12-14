@@ -46,6 +46,9 @@ if (full) {
   git(['config', 'user.email', 'desktop@example.invalid']);
   git(['add', '.']);
   git(['commit', '-m', 'initial']);
+  // A local bare remote lets Commit & Push run end to end.
+  execFileSync('git', ['init', '--bare', path.join(base, 'remote.git')], { windowsHide: true });
+  git(['remote', 'add', 'origin', path.join(base, 'remote.git')]);
 }
 const env = { ...process.env, TRANSPLATE_PROJECT: root, TRANSPLATE_SMOKE: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
@@ -147,6 +150,7 @@ try {
   assert.equal(await readFile(path.join(root, 'manuscript/sections/abstract.tex'), 'utf8'), japanese);
   if (full) {
     await checkGitReview();
+    await checkSync();
     await checkPreview(reader);
     await checkDraftsAndSettings(reader);
   }
@@ -743,10 +747,40 @@ async function checkGitReview() {
   await window.getByRole('button', { name: '選択ファイルの差分を見る', exact: true }).click();
   await window.locator('.diff-output').waitFor();
   assert.ok((await window.locator('.diff-output').textContent()).includes('%>'));
-  await window.getByRole('button', { name: 'Commit', exact: true }).click();
+  // By default the dialog commits and pushes in one step.
+  await window.getByRole('dialog', { name: 'Commit & Push' }).getByRole('button', { name: 'Commit & Push', exact: true }).click();
   await window.getByText('変更はすべてコミット済みです。', { exact: true }).waitFor();
+  await window.getByText('コミットして Push しました').waitFor();
   assert.match(git(['log', '-1', '--format=%s']), /review:/);
+  assert.equal(git(['rev-parse', '@{u}']), git(['rev-parse', 'HEAD']));
   await window.getByRole('button', { name: '閉じる', exact: true }).click();
+}
+
+async function checkSync() {
+  // Sync commits reviewed files, asks how to bring in a diverged remote, then pushes.
+  const other = path.join(base, 'other');
+  execFileSync('git', ['clone', path.join(base, 'remote.git'), other], { windowsHide: true, stdio: 'ignore' });
+  const remote = args => execFileSync('git', args, { cwd: other, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  remote(['config', 'user.name', 'Coauthor']); remote(['config', 'user.email', 'coauthor@example.invalid']);
+  await writeFile(path.join(other, 'NOTES.md'), 'Coauthor note\n');
+  remote(['add', 'NOTES.md']); remote(['commit', '-m', 'coauthor: add notes']); remote(['push']);
+  const reviewed = path.join(root, 'manuscript/sections/abstract.tex');
+  await writeFile(reviewed, `${await readFile(reviewed, 'utf8')}\n%> sync check\n`);
+  const toggle = async enabled => {
+    await window.getByRole('button', { name: '設定と更新', exact: true }).click();
+    const settings = window.getByRole('dialog', { name: '設定と更新' });
+    const option = settings.getByRole('switch', { name: 'Git を Sync ボタンにまとめる' });
+    if (await option.isChecked() !== enabled) await option.click();
+    await settings.getByRole('button', { name: '設定を閉じる' }).click();
+  };
+  await toggle(true);
+  await window.locator('.header-actions').getByRole('button', { name: /^Sync/ }).click();
+  await window.getByRole('button', { name: 'マージで取り込む', exact: true }).click();
+  await window.getByText('同期しました', { exact: true }).waitFor();
+  assert.equal(git(['status', '--porcelain']).trim(), '');
+  assert.equal(git(['rev-parse', '@{u}']), git(['rev-parse', 'HEAD']));
+  assert.match(git(['log', '--format=%s', '-4']), /coauthor: add notes[\s\S]*review:|review:[\s\S]*coauthor: add notes/);
+  await toggle(false);
 }
 
 async function checkPreview(reader) {

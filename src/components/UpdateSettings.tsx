@@ -12,13 +12,14 @@ const labels: Record<UpdateState['phase'], string> = {
   available: '新しいバージョンがあります', downloading: 'バックグラウンドでダウンロード中…',
   downloaded: '更新の準備ができました', error: '更新を完了できませんでした',
 };
-export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSelect, onFocusCommentChange, interaction, onInteractionChange, fonts, onFontChange, quickComments, onQuickCommentsChange, readingMode, onReadingModeChange }: {
+export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSelect, onFocusCommentChange, interaction, onInteractionChange, fonts, onFontChange, quickComments, onQuickCommentsChange, readingMode, onReadingModeChange, gitSync, onGitSyncChange }: {
   state: UpdateState | null; close: () => void; prepare: () => void; busy: boolean;
   focusCommentOnSelect: boolean; onFocusCommentChange: (enabled: boolean) => void;
   interaction: InteractionSettings; onInteractionChange: (value: InteractionSettings) => void;
   fonts: ReaderFontSettings; onFontChange(value: ReaderFontSettings): void;
   quickComments: string[]; onQuickCommentsChange(value: string[]): void;
   readingMode: boolean; onReadingModeChange(enabled: boolean): void;
+  gitSync: boolean; onGitSyncChange(enabled: boolean): void;
 }) {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -41,6 +42,7 @@ export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSele
       <InteractionControls value={interaction} onChange={onInteractionChange} />
       <QuickCommentControls value={quickComments} onChange={onQuickCommentsChange} />
       <label className="update-preference"><span><strong>文の選択後にコメント欄へフォーカス</strong><small>本文や PDF で文を選ぶと、そのままコメントを入力できます。矢印キーで移動している間は原稿にフォーカスを保ちます。</small></span><input type="checkbox" role="switch" aria-label="文の選択後にコメント欄へフォーカス" checked={focusCommentOnSelect} onChange={event => onFocusCommentChange(event.target.checked)} /></label>
+      <label className="update-preference"><span><strong>Git を Sync ボタンにまとめる</strong><small>Pull と Commit & Push の代わりに Sync を表示します。添削した原稿と対応情報をコミットし、取り込んでから Push します。履歴が分かれたときは取り込み方を選べます。</small></span><input type="checkbox" role="switch" aria-label="Git を Sync ボタンにまとめる" checked={gitSync} onChange={event => onGitSyncChange(event.target.checked)} /></label>
       <label className="update-preference"><span><strong>バックグラウンドで自動更新</strong><small>起動後と6時間ごとに確認し、更新をダウンロードします。通常の終了時に適用し、次回から新しいバージョンで起動します。</small></span><input type="checkbox" role="switch" aria-label="バックグラウンドで自動更新" checked={state?.background ?? false} disabled={!state || saving || !api} onChange={event => void run(() => api!.updateBackground(event.target.checked))} /></label>
       <p className="small muted">作業中に自動で再起動することはありません。入力途中のコメントはこのPCに保持します。</p>
       <div className={`update-status ${state?.phase === 'error' ? 'update-error' : ''}`} role="status"><strong>{state ? labels[state.phase] : '読込み中…'}</strong>{state?.availableVersion && <span>バージョン {state.availableVersion}</span>}{state?.phase === 'downloading' && <><progress max={100} value={state.percent ?? 0} /><small>{Math.floor(state.percent ?? 0)}%</small></>}{state?.phase === 'downloaded' && <p>{state.background ? 'アプリを終了すると適用します。今すぐ再起動することもできます。' : '「再起動して更新」で適用できます。'}</p>}{state?.message && <p>{state.message}</p>}{state?.checkedAt && <small>最終確認: {new Date(state.checkedAt).toLocaleString()}</small>}</div>
