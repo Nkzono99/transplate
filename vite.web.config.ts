@@ -56,13 +56,19 @@ function installable(): Plugin {
       this.emitFile({ type: 'asset', fileName: 'sw.js', source: `const CACHE = ${JSON.stringify(cache)};
 const FILES = ${JSON.stringify([...new Set(files)])};
 self.addEventListener('install', event => { event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)).then(() => self.skipWaiting())); });
-self.addEventListener('activate', event => { event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())); });
+// A page opened before an update still loads its own chunks lazily, so the previous version's cache is kept.
+const stamp = key => parseInt(key.slice(key.lastIndexOf('-') + 1), 36) || 0;
+self.addEventListener('activate', event => { event.waitUntil(caches.keys().then(keys => {
+  const previous = keys.filter(key => key !== CACHE && key.startsWith('transplate-')).sort((a, b) => stamp(b) - stamp(a))[0];
+  return Promise.all(keys.filter(key => key !== CACHE && key !== previous).map(key => caches.delete(key)));
+}).then(() => self.clients.claim())); });
 const OWN = new Set(FILES.map(file => new URL(file, self.registration.scope).href));
+const BUILT = ['assets/', 'pdf-assets/'].map(folder => new URL(folder, self.registration.scope).href);
 // Only the app's own files are served from the cache; everything else goes to the network as usual.
 self.addEventListener('fetch', event => {
   const request = event.request, url = new URL(request.url);
   url.search = '';
-  if (request.method !== 'GET' || !(request.mode === 'navigate' || OWN.has(url.href))) return;
+  if (request.method !== 'GET' || !(request.mode === 'navigate' || OWN.has(url.href) || BUILT.some(folder => url.href.startsWith(folder)))) return;
   event.respondWith(caches.match(request, { ignoreSearch: true }).then(hit => hit || fetch(request).catch(() => caches.match('./'))));
 });
 ` });

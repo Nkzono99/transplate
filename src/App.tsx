@@ -115,6 +115,7 @@ export function App() {
   const [diff, setDiff] = useState('');
   const sequence = useRef(0);
   const shifted = useRef(false);
+  const lastTap = useRef<{ key: string; time: number }>(undefined);
   const selectionInput = useRef<HTMLTextAreaElement>(null);
   const [commentHost, setCommentHost] = useState<HTMLElement | null>(null);
   const documentArea = useRef<HTMLDivElement>(null);
@@ -418,6 +419,17 @@ export function App() {
     const indices = [...new Set(spans.flatMap(span => (span.dataset.sourceIndices ?? '').split(',').map(Number)))];
     if (!paragraph || !indices.length) return false;
     const request: SelectionRequest = { language, paragraphId: paragraph.dataset.paragraph, quote: dragging ? picked!.toString() : '', sentenceIndices: indices };
+    // On a touch screen, tapping the selected sentence again at once reads it, as the toolbar's read button does.
+    if (touch && !dragging && !right) {
+      const key = `${request.paragraphId}|${indices.join(',')}`, now = performance.now(), last = lastTap.current;
+      lastTap.current = { key, time: now };
+      const selected = selection && `${selection.source.id}|${(selection.selectedIndices ?? selection.sentences.flatMap(match => match.sourceIndices)).join(',')}`;
+      if (readingMode && mode !== 'tex' && last?.key === key && now - last.time < 450 && selected === key) {
+        lastTap.current = undefined;
+        toggleSelectedRead();
+        return true;
+      }
+    }
     if (dragging && !modifier && !right) {
       const rect = picked!.getRangeAt(0).getBoundingClientRect(); offerComment(request, { x: rect.left, y: rect.bottom });
     } else void choose({ ...request, interaction: mouseFlips(interaction.mouse, right, modifier) ? 'flip' : undefined });

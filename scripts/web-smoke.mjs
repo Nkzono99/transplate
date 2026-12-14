@@ -122,8 +122,11 @@ try {
   await page.locator('.outline button').first().tap();
   await page.waitForFunction(() => !document.querySelector('.workspace.outline-open'));
   await page.setViewportSize(devices['iPad Pro 11 landscape'].viewport);
+  // A double tap on a sentence reads it and moves on, as the toolbar's read button (used on the iPhone below) does.
   await sentence(0).tap();
-  await toolbar.getByRole('button', { name: '既読にして次へ' }).tap();
+  await sentence(0).and(page.locator('[data-selected="true"]')).waitFor();
+  await page.waitForTimeout(500);
+  await sentence(0).tap(); await sentence(0).tap();
   await sentence(1).and(page.locator('[data-selected="true"]')).waitFor();
   assert.equal(await sentence(0).evaluate(node => node.classList.contains('sentence-unread')), false);
   await toolbar.getByRole('button', { name: 'フラグ', exact: true }).tap();
