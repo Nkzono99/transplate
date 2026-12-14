@@ -151,6 +151,7 @@ try {
     await checkDraftsAndSettings(reader);
   }
   await checkReaderFonts(sentence);
+  await checkFind();
   await checkGitHubPicker();
   assert.deepEqual(errors, []);
   console.log(full ? 'Full desktop checks passed.' : 'Desktop smoke passed: text and PDF review, floating comments, and comment saves.');
@@ -160,6 +161,25 @@ try {
   if (window) console.error('Desktop state:', await window.evaluate(() => ({ viewport: [innerWidth, innerHeight] })), await window.locator('.error-banner').allTextContents(), await window.locator('.source-quote p').allTextContents(), 'PDF flips:', await window.locator('.pdf-sentence-flip').count(), errors);
   throw error;
 } finally { await app.close(); }
+
+async function checkFind() {
+  // Ctrl+F finds across sentence markup, steps through matches and marks them beside the scrollbar.
+  await window.locator('.paper').waitFor();
+  await window.keyboard.press('Control+f');
+  const find = window.getByRole('search', { name: '原稿内を検索' });
+  await find.getByLabel('検索する文字').fill('boundary');
+  const count = find.locator('.find-count');
+  // Like a browser, the first match is the first one on screen.
+  await window.waitForFunction(() => /^[1-9]\d*\/(?:[2-9]|[1-9]\d+)$/.test(document.querySelector('.find-count')?.textContent ?? ''));
+  const [first, total] = (await count.innerText()).split('/').map(Number);
+  await find.getByLabel('検索する文字').press('Enter');
+  assert.equal(await count.innerText(), `${first % total + 1}/${total}`);
+  assert.ok(await window.evaluate(() => CSS.highlights.get('find-match')?.size > 1 && CSS.highlights.get('find-current')?.size === 1));
+  assert.ok(await window.locator('.find-track span').count() > 0);
+  await find.getByLabel('検索する文字').press('Escape');
+  await find.waitFor({ state: 'detached' });
+  assert.equal(await window.evaluate(() => CSS.highlights.has('find-match')), false);
+}
 
 async function checkReaderFonts(sentence) {
   await window.getByRole('button', { name: 'JA 日本語', exact: true }).click();
@@ -187,7 +207,22 @@ async function checkReaderFonts(sentence) {
     assert.match(await fontFamily(flipped), /^Cambria[, ]/);
   }
   await settings.getByRole('button', { name: '設定を閉じる' }).click();
+  // Switching languages keeps the counterpart of the paragraph being read at the same height.
+  const area = window.locator('.document-scroll');
+  // Paragraphs pair by file and position within it; ids end in `sections/<file>:<ordinal>` in both languages.
+  const counterpart = 'sections/introduction.tex:1';
+  await area.evaluate((node, suffix) => {
+    node.style.flex = 'none'; node.style.height = '240px';
+    const paragraph = node.querySelector(`[data-paragraph$="${suffix}"]`);
+    node.scrollTop += paragraph.getBoundingClientRect().top - node.getBoundingClientRect().top - 20;
+  }, counterpart);
   await window.getByRole('button', { name: 'EN English', exact: true }).click();
+  const offset = await area.evaluate((node, suffix) => {
+    const top = node.querySelector(`[data-paragraph^="en:"][data-paragraph$="${suffix}"]`).getBoundingClientRect().top - node.getBoundingClientRect().top;
+    node.style.flex = node.style.height = '';
+    return top;
+  }, counterpart);
+  assert.ok(Math.abs(offset - 20) < 2, `English counterpart offset: ${offset}`);
   assert.match(await fontFamily(paper), /^Cambria[, ]/);
   await window.reload();
   // Wait for the project to replace the start screen, whose settings button would otherwise take the click.
@@ -522,7 +557,7 @@ async function checkTextInteractions(sentence, reader) {
   assert.ok(headingTexts.includes('1 はじめに'));
   assert.ok(headingTexts.includes('3.1 Nested preview'));
   assert.ok(headingTexts.includes('Unnumbered preview'));
-  assert.ok(headingTexts.includes('A Appendix preview'));
+  assert.ok(headingTexts.includes('付録A Appendix preview'));
   assert.match(await window.locator('.outline').innerText(), /3\.1\s*Nested preview/);
   await sentence(0).click();
   await window.waitForFunction(() => document.querySelector('[data-sentence="0"]')?.getAttribute('data-selected') === 'true');

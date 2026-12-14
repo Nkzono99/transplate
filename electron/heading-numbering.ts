@@ -38,6 +38,8 @@ export class HeadingNumbering {
       let value = this.counters[first], label = '';
       while (value > 0) { value--; label = String.fromCharCode(65 + value % 26) + label; value = Math.floor(value / 26); }
       parts[0] = label;
+      // Only the top level carries the appendix name, as in 付録 A / Appendix A; A.1 stays plain.
+      if (level === first) return { level, number: label, appendix: true };
     }
     return { level, number: parts.join('.') };
   }

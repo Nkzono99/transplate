@@ -4,7 +4,10 @@ import { cp, mkdir, mkdtemp, readFile, writeFile, realpath, symlink, unlink } fr
 import path from 'node:path';
 import os from 'node:os';
 import katex from 'katex';
-import { extractTexContext, expandTexMacros, groupAt, previewMathMacros, texTokens } from '../src/shared/tex';
+import { extractTexContext, expandTexMacros, groupAt, previewMathMacros, tableRows, texTokens } from '../src/shared/tex';
+import { splitSentences } from '../src/shared/sentences';
+import { captionLabel } from '../src/shared/float-labels';
+import { collectTexNumbers } from '../electron/math-numbering';
 import { ProjectService } from '../electron/project';
 
 test('balanced TeX groups preserve nested definitions and ignore escaped braces', () => {
@@ -70,4 +73,36 @@ test('project preamble and shared numbers supply macros, graphicspath and image-
     assert.equal(reopened.root, await realpath(root));
     assert.equal((await service.figure({ root: reopened.root, language: 'ja', path: 'plot' })).file, 'figures/plot.svg');
   } finally { await unlink(alias); }
+});
+
+test('tables render as rows and cells with rules, and captions carry their float number', () => {
+  const raw = String.raw`\begin{table}[t]
+\caption{Type B の定常解}
+\begin{tabular}{l*{2}{r}}
+\toprule
+温度 (eV) & 4.4 & 4.33 \\
+\midrule
+\multicolumn{2}{c}{比. 戻る流束} & 0.06\% \\
+\bottomrule
+\end{tabular}
+\par [Note: 注記。]
+\end{table}`;
+  const sentences = splitSentences(raw);
+  const table = sentences.find(sentence => sentence.raw.includes('tabular'))!;
+  assert.match(table.raw, /^\\begin\{tabular\}[\s\S]*\\end\{tabular\}$/);
+  const token = texTokens(table.raw).find(t => t.kind === 'table');
+  assert.ok(token?.kind === 'table');
+  const rows = tableRows(token.spec, token.value);
+  assert.deepEqual(rows.map(row => row.cells.map(cell => [cell.raw, cell.span, cell.align])), [
+    [['温度 (eV)', 1, 'left'], ['4.4', 1, 'right'], ['4.33', 1, 'right']],
+    [['比. 戻る流束', 2, 'center'], ['0.06\\%', 1, 'right']],
+  ]);
+  assert.deepEqual(rows.map(row => [row.above.map(r => r.weight), row.below.map(r => r.weight)]), [[['heavy'], []], [['light'], ['heavy']]]);
+  assert.ok(!texTokens(raw).some(t => t.kind === 'text' && /toprule|lrr|\\par/.test(t.value)));
+  const caption = sentences[0].caption!;
+  const document = `\\begin{document}${raw}\\begin{figure}\\caption{Second}\\label{fig:b}\\end{figure}\\end{document}`;
+  const context = { ...extractTexContext(document), ...collectTexNumbers(document, extractTexContext(document)) };
+  assert.equal(captionLabel(caption, 'ja', context), '表1　');
+  assert.equal(captionLabel(caption, 'en', context), 'Table 1: ');
+  assert.equal(captionLabel(splitSentences(String.raw`\begin{figure}\caption{Other}\label{fig:b}\end{figure}`)[0].caption!, 'en', context), 'Figure 1: ');
 });

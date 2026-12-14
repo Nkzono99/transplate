@@ -2,6 +2,7 @@ import type { SentenceMatch } from './types';
 import { groupAt } from './tex';
 import { readable } from './manuscript-text';
 import { texListBlocks, type TexListBlock } from './tex-list';
+import { captionSource, type CaptionSource } from './float-labels';
 
 export interface Sentence {
   index: number;
@@ -10,6 +11,8 @@ export interface Sentence {
   raw: string;
   renderRaw?: string;
   kind?: 'caption';
+  /** On the first sentence of a caption: what its number is looked up by. */
+  caption?: CaptionSource;
   listBlock?: number;
 }
 
@@ -18,7 +21,7 @@ const abbreviations = /(?:\b(?:e\.g|i\.e|et\s+al|figs?|eqs?|refs?|secs?|dr|mr|mr
 /** Keep TeX groups and mathematics intact; punctuation there is not a prose boundary. */
 function splitProse(raw: string): Sentence[] {
   const sentences: Sentence[] = [];
-  let start = 0, braces = 0;
+  let start = 0, braces = 0, tables = 0;
   let math = '';
   function append(end: number) {
     let from = start;
@@ -32,6 +35,13 @@ function splitProse(raw: string): Sentence[] {
       const delimiter = raw.slice(i, i + 2);
       if (delimiter === '\\(' || delimiter === '\\[') math = delimiter === '\\(' ? '\\)' : '\\]';
       else if (delimiter === math) math = '';
+      // A table is one sentence; its cells are not prose.
+      const table = /^\\(begin|end)\{(tabular\*?|tabularx|tabulary|longtable)\}/.exec(raw.slice(i));
+      if (table) {
+        tables = Math.max(0, tables + (table[1] === 'begin' ? 1 : -1)); i += table[0].length - 1;
+        if (table[1] === 'end' && !tables && !braces && !math) { append(i + 1); start = i + 1; }
+        continue;
+      }
       const environment = /^\\(begin|end)\{((?:equation|align|gather)\*?)\}/.exec(raw.slice(i));
       if (environment) { math = environment[1] === 'begin' ? environment[2] : ''; i += environment[0].length - 1; }
       else i++;
@@ -43,7 +53,7 @@ function splitProse(raw: string): Sentence[] {
       if (delimiter === '$$') i++;
       continue;
     }
-    if (math) continue;
+    if (math || tables) continue;
     if (!braces && char === '\n' && raw[i + 1] === '\n') { append(i); start = i + 2; i++; continue; }
     if (char === '{') { braces++; continue; }
     if (char === '}') braces = Math.max(0, braces - 1);
@@ -62,12 +72,13 @@ function splitProse(raw: string): Sentence[] {
 
 /** Caption braces are structural: their prose still has ordinary sentence boundaries. */
 function splitWithCaptions(raw: string): Sentence[] {
-  const captions = /(?<!\\)\\caption(of)?\*?/g;
+  const captions = /(?<!\\)\\caption(of)?(\*)?/g;
   const result: Sentence[] = [];
   let cursor = 0, found = false;
   for (let match; (match = captions.exec(raw));) {
     let at = captions.lastIndex;
-    if (match[1]) { const type = groupAt(raw, at); if (!type) continue; at = type.end; }
+    let type: string | undefined;
+    if (match[1]) { const group = groupAt(raw, at); if (!group) continue; at = group.end; type = group.value.trim(); }
     const short = groupAt(raw, at, '[', ']'); if (short) at = short.end;
     const body = groupAt(raw, at); if (!body) continue;
     const parts = splitProse(body.value); if (!parts.length) continue;
@@ -81,7 +92,8 @@ function splitWithCaptions(raw: string): Sentence[] {
       const part = parts[i];
       const start = i === 0 ? structural ? cursor + structural.start : match.index : contentStart + part.start;
       const end = i === parts.length - 1 ? body.end : contentStart + part.end;
-      result.push({ index: 0, start, end, raw: raw.slice(start, end), renderRaw: (i === 0 && structural ? `${structural.raw}\n` : '') + part.raw, kind: 'caption' });
+      result.push({ index: 0, start, end, raw: raw.slice(start, end), renderRaw: (i === 0 && structural ? `${structural.raw}\n` : '') + part.raw, kind: 'caption',
+        ...(i === 0 ? { caption: captionSource(raw, { index: match.index, type, starred: !!match[2] }, body) } : {}) });
     }
     cursor = body.end; captions.lastIndex = cursor;
   }

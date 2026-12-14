@@ -1,12 +1,12 @@
 import { HeadingNumbering } from './heading-numbering';
-import { equationKey, equationRows, expandTexMacros, groupAt, stripTexComments } from '../src/shared/tex';
+import { captionKey, equationKey, equationRows, expandTexMacros, groupAt, stripTexComments } from '../src/shared/tex';
 import type { TexContext } from '../src/shared/types';
 
 /** Standard counters provide a preview before compilation; compiled aux labels override it. */
 export function collectTexNumbers(input: string, context: TexContext) {
   const source = stripTexComments(input);
   const headings = new HeadingNumbering(source);
-  const references: Record<string, string> = Object.create(null), equations: Record<string, string[]> = Object.create(null);
+  const references: Record<string, string> = Object.create(null), equations: Record<string, string[]> = Object.create(null), captions: Record<string, string> = Object.create(null);
   const begin = source.indexOf('\\begin{document}');
   const preamble = begin < 0 ? '' : source.slice(0, begin);
   const controls = preamble.split('\n').filter(line => /^\s*\\(?:setcounter|addtocounter|numberwithin|counterwithin)\b/.test(line)).join('\n');
@@ -75,12 +75,13 @@ export function collectTexNumbers(input: string, context: TexContext) {
       if (name === 'captionof' && arg) { float = arg.value; at = arg.end; }
       const short = groupAt(raw, at, '[', ']'); const caption = groupAt(raw, short?.end ?? at);
       if (!match[2]) current = `${chapter ? `${chapter}.` : ''}${float === 'table' ? ++table : ++figure}`;
+      if (!match[2] && caption) captions[captionKey(float, caption.value)] = current;
       if (caption) command.lastIndex = caption.end;
       continue;
     }
     if (name === 'label' && arg) { if (current) references[arg.value] = current; command.lastIndex = arg.end; }
   }
-  return { references, equations };
+  return { references, equations, captions };
 }
 
 export function auxReferences(raw: string) {

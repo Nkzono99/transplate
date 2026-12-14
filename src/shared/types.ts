@@ -33,9 +33,9 @@ export interface DocumentInfo {
   headings?: ManuscriptHeading[];
   tex?: TexContext;
 }
-export interface ManuscriptHeading { id: string; title: string; level: number; kind?: string; number?: string; paragraphId?: string }
+export interface ManuscriptHeading { id: string; title: string; level: number; kind?: string; number?: string; appendix?: boolean; paragraphId?: string }
 export interface TexMacro { body: string; args: number; optional?: string }
-export interface TexContext { macros: Record<string, TexMacro>; graphicsPaths: string[]; references?: Record<string, string>; equations?: Record<string, string[]> }
+export interface TexContext { macros: Record<string, TexMacro>; graphicsPaths: string[]; references?: Record<string, string>; equations?: Record<string, string[]>; captions?: Record<string, string> }
 export interface FigureRequest { language: Language; path: string; root: string }
 export interface FigureAsset { file: string; mime: string; data: Uint8Array }
 export interface RecentProject { root: string; title: string; lastOpened: number }

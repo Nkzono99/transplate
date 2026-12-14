@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { readManuscript } from '../electron/manuscript';
+import { headingNumber } from '../src/shared/float-labels';
 
 async function document(source: string, inputs: Record<string, string> = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'transplate-headings-'));
@@ -35,6 +36,8 @@ Counter text.
 Appendix text.
 \end{document}`, { 'part.tex': '\\subsection{Model}\nModel text.\n\n\\subsubsection{Details}\nDetails text.\n' });
   assert.deepEqual(result.headings.map(h => h.number), ['1', '1.1', '1.1.1', undefined, '2', '5', 'A']);
+  assert.deepEqual(result.headings.map(h => headingNumber(h, 'ja')), ['1', '1.1', '1.1.1', undefined, '2', '5', '付録A']);
+  assert.equal(headingNumber(result.headings[6], 'en'), 'Appendix A');
   assert.equal(new Set(result.headings.map(h => h.id)).size, 7);
   assert.ok(result.headings.every(h => result.paragraphs.some(p => p.id === h.paragraphId)));
   assert.equal(result.paragraphs[1].section, 'Model');

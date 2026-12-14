@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand, PullMode } from './shared/types';
@@ -6,6 +6,7 @@ import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
 import { FloatingComment, openCommentHost } from './components/FloatingComment';
 import { CloneForm } from './components/CloneForm';
+import { FindBar } from './components/FindBar';
 import { ReadingGauge } from './components/ReadingGauge';
 import { useReadingProgress } from './components/use-reading-progress';
 import { useReviewMarks, useReviewMasks } from './components/use-review-marks';
@@ -13,11 +14,12 @@ import appIcon from './assets/app-icon.svg';
 import { TexContent } from './components/TexContent';
 import { SentenceText } from './components/SentenceText';
 import { ReaderBody, type SentenceFlips } from './components/ReaderBody';
-import { findCommentParagraph, indexCommentHighlights, selectParagraph, selectionComments } from './shared/review-selection';
+import { findCommentParagraph, findCounterpart, indexCommentHighlights, selectParagraph, selectionComments } from './shared/review-selection';
 import { CommentCard } from './components/CommentCard';
 import { PreviewProvider } from './components/PreviewContext';
 import { readInteraction, mouseFlips, revealSentence, selectionContainsPoint, shortcut } from './shared/interaction';
 import { splitSentences } from './shared/sentences';
+import { headingNumber } from './shared/float-labels';
 import { readable } from './shared/manuscript-text';
 import { resolveTexReferences } from './shared/tex';
 import { readReaderFonts, readerFontStyle } from './shared/reader-fonts';
@@ -32,6 +34,8 @@ const noPositions: number[] = [];
 type Handoff = { root: string; language: Language; section: string };
 type Modal = 'clone' | 'git' | 'log' | null;
 type ScrollAnchor = { id: string; offset: number };
+/** Reading position carried across a language switch: the counterpart paragraph, or the scroll ratio when none is found. */
+type LanguageAnchor = { id: string; offset: number; progress: number } | { ratio: number };
 type ReadingMenu = { root: string; language: Language; headingId: string; x: number; y: number; trigger: HTMLButtonElement };
 type ProjectView = { language: Language; mode: 'pdf' | 'reader' | 'tex'; drafts: Record<string, string>; selection: SelectionResult | null; zoom: number; scroll: number; anchor?: ScrollAnchor };
 function restoredViews(): Map<string, ProjectView> {
@@ -72,6 +76,7 @@ export function App() {
   if (!views.current) views.current = restoredViews();
   const currentView = useRef<{ root: string; language: Language; mode: 'pdf' | 'reader' | 'tex'; drafts: Record<string,string>; selection: SelectionResult | null; zoom: number } | null>(null);
   const scrollToRestore = useRef<{ top: number; anchor?: ScrollAnchor } | null>(null);
+  const languageAnchor = useRef<LanguageAnchor | null>(null);
   const drafts = useRef<Record<string, string>>({});
   const persistenceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [busy, setBusy] = useState('');
@@ -100,6 +105,8 @@ export function App() {
   const afterSave = useRef<'next' | 'flag' | undefined>(undefined);
   const selectionAnchor = useRef<{ id: string; position: number } | undefined>(undefined);
   const [pdfCommand, setPdfCommand] = useState<PdfKeyboardCommand>();
+  /** 0 while the find bar is closed; each Ctrl+F increments it to focus the input again. */
+  const [find, setFind] = useState(0);
   const focusDocument = useCallback(() => {
     if (commentHost && !document.hasFocus()) void api?.focusReviewWindow('document').catch(() => {});
     documentArea.current?.focus({ preventScroll: true });
@@ -226,6 +233,7 @@ export function App() {
       }
       if (event.key === 'Shift') setShift(true);
       if (event.key === 'Escape' && !modal) { setHandoff(null); setPullChoice(null); setCommentAction(null); setProjectPicker(false); ++sequence.current; setFlips({}); setFlipReset(value => value + 1); setSelection(null); window.getSelection()?.removeAllRanges(); }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && !modal && !showUpdates && currentView.current) { event.preventDefault(); setFind(value => value + 1); return; }
       if ((event.ctrlKey || event.metaKey) && event.key === 'o') { event.preventDefault(); if (api && !busy) void openProject(); }
     }
     const up = (e: KeyboardEvent) => { if (e.key === 'Shift') setShift(false); };
@@ -259,6 +267,17 @@ export function App() {
       } else area.scrollTop = scroll.top;
     });
   }, [project?.root]);
+  useLayoutEffect(() => {
+    const anchor = languageAnchor.current, area = documentArea.current;
+    languageAnchor.current = null;
+    if (!anchor || !area) return;
+    if ('ratio' in anchor) { area.scrollTop = anchor.ratio * (area.scrollHeight - area.clientHeight); return; }
+    const target = document.getElementById(anchor.id); if (!target) return;
+    // Lay out only the counterpart; paragraphs above keep their estimated size.
+    target.scrollIntoView({ block: 'start', behavior: 'instant' });
+    const rect = target.getBoundingClientRect(), top = area.getBoundingClientRect().top;
+    area.scrollTop += rect.top - (anchor.progress > 0 ? top - anchor.progress * rect.height : top + anchor.offset);
+  }, [language]);
   useEffect(() => {
     const close = (event: PointerEvent) => {
       if (!(event.target as Element).closest('.project-switcher')) setProjectPicker(false);
@@ -554,6 +573,29 @@ export function App() {
     setDiff(''); setModal('git');
   }
 
+  /** The counterpart of the first paragraph on screen, placed as the current one is. */
+  function readingAnchor(next: Language): LanguageAnchor | null {
+    const area = documentArea.current;
+    if (!area || !project || (mode === 'pdf' && pdf)) return null;
+    const box = area.getBoundingClientRect();
+    const sources = new Map(project.documents[language].paragraphs.map(p => [p.id, p]));
+    const others = project.documents[next].paragraphs;
+    // Read group boxes only; inspecting offscreen text would force its layout.
+    const groups = [...area.querySelectorAll('.paragraph-group')];
+    const first = groups.findIndex(group => group.getBoundingClientRect().bottom > box.top);
+    for (const group of first < 0 ? [] : groups.slice(first)) {
+      if (group.getBoundingClientRect().top >= box.bottom) break;
+      const node = group.querySelector<HTMLElement>('[data-paragraph]');
+      const source = node && sources.get(node.dataset.paragraph!);
+      const target = source && findCounterpart(source, others, project.alignments).target;
+      if (!target) continue;
+      const rect = node.getBoundingClientRect();
+      return { id: target.id, offset: rect.top - box.top, progress: rect.height ? Math.min(1, Math.max(0, (box.top - rect.top) / rect.height)) : 0 };
+    }
+    const range = area.scrollHeight - area.clientHeight;
+    return { ratio: range > 0 ? area.scrollTop / range : 0 };
+  }
+
   function focusParagraph(p: Paragraph) {
     setLanguage(p.language); setMode('reader');
     requestAnimationFrame(() => document.querySelector(`[data-paragraph="${CSS.escape(p.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
@@ -634,7 +676,7 @@ export function App() {
         <div className="view-toggle" role="group" aria-label="原稿の言語">
           {(['ja', 'en'] as const).map(l => (
             <button key={l} className={language === l ? 'active' : ''} aria-pressed={language === l} disabled={!!busy}
-              onClick={() => { ++sequence.current; setLanguage(l); setSelection(null); setFlips({}); setFlipReset(value => value + 1); }}>
+              onClick={() => { if (l !== language) languageAnchor.current = readingAnchor(l); ++sequence.current; setLanguage(l); setSelection(null); setFlips({}); setFlipReset(value => value + 1); }}>
               {l.toUpperCase()} {names[l]}
             </button>
           ))}
@@ -713,7 +755,7 @@ export function App() {
                 y: Math.max(8, Math.min(event.clientY || bounds.bottom, window.innerHeight - 52)),
               });
             }}>
-              <span className="section-number">{heading.number ?? ''}</span><span>{heading.title}{count && <ReadingGauge count={count} label={heading.title} celebrating={reading.celebration?.headings.has(heading.id)} />}</span><ChevronRight size={12} />
+              <span className="section-number">{headingNumber(heading, language, doc?.tex) ?? ''}</span><span>{heading.title}{count && <ReadingGauge count={count} label={heading.title} celebrating={reading.celebration?.headings.has(heading.id)} />}</span><ChevronRight size={12} />
             </button>;
           })}</nav>
           <div className="sidebar-bottom"><button className="quiet update-settings-button" onClick={() => setShowUpdates(true)}><Settings size={13} />設定と更新{updateState?.phase === 'downloaded' && <span className="path-dot" />}</button></div>
@@ -731,6 +773,7 @@ export function App() {
               </article>
             </>}
           </div>
+          {find > 0 && <FindBar scroller={documentArea} focusRequest={find} onClose={() => { setFind(0); focusDocument(); }} />}
           {handoff && handoffCount && <div className="handoff-bar" role="status">
             <Check size={14} aria-hidden="true" />
             <span className="handoff-summary"><strong>{handoff.section === 'all' ? '原稿全体' : `${handoffHeading?.number ? `${handoffHeading.number} ` : ''}${handoffHeading?.title ?? 'この章・節'}`}</strong>を読み終えました<small>コメント {handoffCount.commented + handoffCount.both} 文 · フラグ残り {handoffFlags} 文</small></span>

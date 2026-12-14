@@ -295,3 +295,25 @@
 .selection-comments .comment-card { margin-bottom: 8px; padding: 11px 12px; }
 .selection-comments .comment-body { margin-top: 9px; }
 .selection-comments-heading { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; font-size: 10px; color: var(--theme-purple); }
+
+/* tabular: booktabs rules are heavy, \midrule and \hline light. Captions carry their float number. */
+.tex-table-scroll{display:block;max-width:100%;overflow-x:auto;margin:10px 0 14px;text-indent:0}
+.tex-table{display:grid;width:max-content;margin:0 auto;font-size:.92em;line-height:1.6}
+.tex-table-row{display:contents}
+.tex-table-cell{padding:3px 10px;white-space:nowrap;border-top:0 solid var(--theme-fg);border-bottom:0 solid var(--theme-fg)}
+.tex-table-cell[data-above="heavy"]{border-top-width:1.5px}.tex-table-cell[data-above="light"]{border-top-width:.75px}
+.tex-table-cell[data-below="heavy"]{border-bottom-width:1.5px}.tex-table-cell[data-below="light"]{border-bottom-width:.75px}
+.caption-label{font-weight:600}
+
+/* Find in manuscript (Ctrl+F): matches in yellow, the current one in orange, also marked beside the scrollbar. */
+.document-area{position:relative}
+.find-bar{position:absolute;top:10px;right:26px;z-index:20;display:flex;align-items:center;gap:2px;padding:5px 6px 5px 10px;background:var(--theme-paper);border:1px solid var(--theme-border);border-radius:7px;box-shadow:0 6px 22px color-mix(in srgb,var(--theme-fg) 14%,transparent)}
+.find-bar input{width:200px;border:0;outline:0;background:transparent;font-size:12px;color:var(--theme-fg);padding:4px 0}
+.find-count{min-width:44px;text-align:right;padding-right:6px;font-family:Consolas,monospace;font-size:10px;color:var(--theme-muted)}
+.find-bar .icon-button{width:24px;height:24px}
+.find-track{position:absolute;right:0;width:10px;z-index:15;pointer-events:none}
+.find-track>span{position:absolute;right:1px;width:8px;height:2px;margin-top:-1px;background:#e8b500;border-radius:1px}
+::highlight(find-match){background-color:#ffe36e;color:#1c1c1c}
+::highlight(find-current){background-color:#ff9632;color:#1c1c1c}
+.textLayer *::highlight(find-match){background-color:color-mix(in srgb,#ffd400 45%,transparent);color:transparent}
+.textLayer *::highlight(find-current){background-color:color-mix(in srgb,#ff8a00 55%,transparent);color:transparent}

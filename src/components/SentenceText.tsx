@@ -5,9 +5,10 @@ import { TexContent } from './TexContent';
 import { useTypesetting } from './PreviewContext';
 import { texListBlocks } from '../shared/tex-list';
 import { TexList } from './TexList';
+import { captionLabel } from '../shared/float-labels';
 
-function StableSentence({ raw, translated, indices, index, language, code, selected, unread, flagged, changed, commented }: {
-  raw: string; translated?: string; indices: number[]; index: number; language: Language; code: boolean;
+function StableSentence({ raw, label, translated, indices, index, language, code, selected, unread, flagged, changed, commented }: {
+  raw: string; label?: string; translated?: string; indices: number[]; index: number; language: Language; code: boolean;
   selected: boolean; unread: boolean; flagged: boolean; changed: boolean; commented: boolean;
 }) {
   const outer = useRef<HTMLSpanElement>(null), original = useRef<HTMLSpanElement>(null);
@@ -17,7 +18,7 @@ function StableSentence({ raw, translated, indices, index, language, code, selec
     if (!translated || code || !outer.current || !layer.current || !target.current || !original.current) return;
     const container = outer.current.closest<HTMLElement>('p,pre'); if (!container) return;
     if (original.current.querySelector('.embedded-figure')) { outer.current.dataset.layout = 'figure'; return; }
-    if (original.current.querySelector('.display-math')) { outer.current.dataset.layout = 'expanded'; return; }
+    if (original.current.querySelector('.display-math,.tex-table')) { outer.current.dataset.layout = 'expanded'; return; }
     let disposed = false, lastSize = '';
     function measure() {
       if (disposed || !container || !outer.current || !layer.current || !target.current || !original.current || !indent.current) return;
@@ -54,7 +55,7 @@ function StableSentence({ raw, translated, indices, index, language, code, selec
   }, [raw, translated, code, documents, fonts]);
   const marks = [commented && 'コメントあり', flagged && 'あとで確認', changed && 'Pull で変更'].filter(Boolean).join('・');
   return <span ref={outer} className={`sentence${translated ? ' sentence-flipped' : ''}${selected ? ' sentence-selected' : ''}${unread ? ' sentence-unread' : ''}${flagged ? ' sentence-flagged' : ''}${changed ? ' sentence-pulled' : ''}${commented ? ' sentence-commented' : ''}`} data-sentence={index} data-source-indices={indices.join(',')} data-flipped={!!translated} data-selected={selected} data-layout={translated ? code ? 'expanded' : 'measuring' : undefined} title={marks || '文を選択・反転'}>
-    <span ref={original} className="sentence-original">{code ? raw : <TexContent raw={raw} translation={translated ? { raw: translated, language } : undefined} />}</span>
+    <span ref={original} className="sentence-original">{code ? raw : <TexContent raw={raw} label={label} translation={translated ? { raw: translated, language } : undefined} />}</span>
     {translated && <span ref={layer} className="sentence-translation"><span ref={indent} className="sentence-indent" aria-hidden="true" /><span ref={target} lang={language} className={`sentence-translated-content${code ? '' : ' manuscript-prose'}`}>{code ? translated : <TexContent raw={translated} language={language} omitGraphics />}</span></span>}
   </span>;
 }
@@ -64,6 +65,7 @@ export const SentenceText = memo(function SentenceText({ raw, matches, language,
 }) {
   const blocks = useMemo(() => texListBlocks(raw), [raw]);
   const sentences = useMemo(() => splitSentences(raw, blocks), [raw, blocks]);
+  const { language: documentLanguage, documents } = useTypesetting();
   const byBlock = useMemo(() => {
     const grouped = new Map<number, typeof sentences>();
     if (blocks) for (const sentence of sentences) {
@@ -85,7 +87,7 @@ export const SentenceText = memo(function SentenceText({ raw, matches, language,
       const source = code ? raw.slice(sentence.start, end) : flipped?.sourceRaw ?? sentence.renderRaw ?? sentence.raw;
       cursor = end;
       const marks = reviewMask ? indices.reduce((mask, index) => mask | Number(reviewMask[index] ?? 0), 0) : 0;
-      return <Fragment key={sentence.index}>{gap}<StableSentence raw={source} translated={flipped?.targetRaw} indices={indices} index={sentence.index} language={language} code={code} selected={indices.some(index => selectedIndices.includes(index))} unread={indices.some(index => readingMask?.[index] === '0')} flagged={!!(marks & 1)} changed={!!(marks & 2)} commented={!!commentMask && indices.some(index => commentMask[index] === '1')} />{code ? null : ' '}</Fragment>;
+      return <Fragment key={sentence.index}>{gap}<StableSentence raw={source} label={!code && sentence.caption ? captionLabel(sentence.caption, documentLanguage, documents[documentLanguage]) : undefined} translated={flipped?.targetRaw} indices={indices} index={sentence.index} language={language} code={code} selected={indices.some(index => selectedIndices.includes(index))} unread={indices.some(index => readingMask?.[index] === '0')} flagged={!!(marks & 1)} changed={!!(marks & 2)} commented={!!commentMask && indices.some(index => commentMask[index] === '1')} />{code ? null : ' '}</Fragment>;
     });
     return <>{rendered}{code ? raw.slice(cursor) : null}</>;
   }

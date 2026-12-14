@@ -2,6 +2,8 @@ import { memo, useMemo } from 'react';
 import { MessageSquare, Plus } from 'lucide-react';
 import type { Language, Paragraph, SelectionRequest, SentenceMatch, ManuscriptHeading } from '../shared/types';
 import { SentenceText } from './SentenceText';
+import { headingNumber } from '../shared/float-labels';
+import { useTypesetting } from './PreviewContext';
 
 export type SentenceFlips = Record<string, { hash: string; targetHash: string; targetId: string; matches: SentenceMatch[] }>;
 const noMatches: SentenceMatch[] = [];
@@ -13,8 +15,9 @@ const ReaderParagraph = memo(function ReaderParagraph({ paragraph: p, headings, 
   code: boolean; commentMask?: string; onComment(request: SelectionRequest): void;
   selectedIndices: number[]; readingMask?: string; reviewMask?: string;
 }) {
+  const { documents } = useTypesetting();
   const text = <SentenceText raw={p.raw} matches={matches} language={language === 'ja' ? 'en' : 'ja'} code={code} selectedIndices={selectedIndices} readingMask={readingMask} reviewMask={reviewMask} commentMask={commentMask} />;
-  return <div className="paragraph-group">{headings.map(heading => <h2 key={heading.id} id={heading.id} data-heading={heading.id}>{heading.number && <span className="heading-number">{heading.number} </span>}{heading.title}</h2>)}
+  return <div className="paragraph-group">{headings.map(heading => <h2 key={heading.id} id={heading.id} data-heading={heading.id}>{heading.number && <span className="heading-number">{headingNumber(heading, language, documents[language])} </span>}{heading.title}</h2>)}
     <div className="paragraph" id={p.id} data-paragraph={p.id}>
       <button className="paragraph-action" title="反転せずに段落へコメント" aria-label={`段落 ${p.ordinal + 1} を添削`} onClick={() => onComment({ language, paragraphId: p.id, quote: p.text })}><Plus size={15} /></button>
       {text}
@@ -29,6 +32,7 @@ export const ReaderBody = memo(function ReaderBody({ paragraphs, headings, comme
   selectedId?: string; flips: SentenceFlips; onComment(request: SelectionRequest): void;
   selectedIndices?: number[]; readingMasks?: ReadonlyMap<string, string>; reviewMasks?: ReadonlyMap<string, string>;
 }) {
+  const { documents } = useTypesetting();
   const headingsByParagraph = useMemo(() => {
     const before = new Map<string, ManuscriptHeading[]>();
     for (const heading of headings) if (heading.paragraphId) {
@@ -39,6 +43,6 @@ export const ReaderBody = memo(function ReaderBody({ paragraphs, headings, comme
   return <>{paragraphs.map(p => <ReaderParagraph key={p.id} paragraph={p} headings={headingsByParagraph.get(p.id) ?? noHeadingRows}
     selectedIndices={selectedId === p.id ? selectedIndices ?? noSelection : noSelection} matches={flips[p.id]?.matches ?? noMatches} language={language} code={code} readingMask={readingMasks?.get(p.id)} reviewMask={reviewMasks?.get(p.id)}
     commentMask={commentMasks?.get(p.id)} onComment={onComment} />)}
-    {headings.filter(heading => !heading.paragraphId).map(heading => <div className="paragraph-group" key={heading.id}><h2 id={heading.id} data-heading={heading.id}>{heading.number && `${heading.number} `}{heading.title}</h2></div>)}
+    {headings.filter(heading => !heading.paragraphId).map(heading => <div className="paragraph-group" key={heading.id}><h2 id={heading.id} data-heading={heading.id}>{heading.number && `${headingNumber(heading, language, documents[language])} `}{heading.title}</h2></div>)}
   </>;
 });
