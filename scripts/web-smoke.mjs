@@ -148,6 +148,20 @@ try {
   assert.ok(fake.read('manuscript/sections/introduction.tex').includes('% coauthor note'));
   assert.deepEqual(fake.log().slice(0, 2), ['review: 原稿に添削コメントを追加', 'coauthor: note']);
   assert.doesNotMatch(await sync.innerText(), /\d/);
+
+  // A coauthor commented at the same place: Sync stops at the conflict, and the comment is put back onto theirs.
+  const abstractPath = 'manuscript/sections/abstract.tex';
+  fake.push(abstractPath, fake.read(abstractPath).replace(/^本研究では/m, '%> coauthor on web\n本研究では'), 'coauthor: comment');
+  await sentence(0).tap();
+  await toolbar.getByRole('button', { name: 'コメント' }).tap();
+  await composer.fill('競合の確認。');
+  await page.getByRole('button', { name: 'コメントを追加', exact: true }).tap();
+  await sentence(0).and(page.locator('.sentence-commented')).waitFor();
+  await sync.tap();
+  await page.getByRole('button', { name: 'コメントを付け直して取り込む' }).tap();
+  await page.getByText('同期しました', { exact: true }).waitFor();
+  const resolved = fake.read(abstractPath);
+  assert.ok(resolved.includes('%> coauthor on web') && resolved.includes('%> 競合の確認。'), resolved);
   assert.deepEqual(errors, []);
   await checkPhone();
   console.log('Web smoke passed: GitHub open, touch review, offline comments and Sync on iPad and iPhone. Screenshots: artifacts/web-ipad.png, artifacts/web-ipad-portrait.png, artifacts/web-iphone.png, artifacts/web-iphone-full.png');

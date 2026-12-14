@@ -51,7 +51,7 @@ export async function commit(root: string, message: string, files: string[]) {
  * Fast-forwards when possible. When local and remote histories have diverged, `ff` reports it so the user can
  * choose `merge` (always a merge commit) or `rebase`; either is aborted on conflict and leaves the branch unchanged.
  */
-export async function pull(root: string, mode: PullMode = 'ff'): Promise<{ output: string; diverged?: { ahead: number; behind: number } }> {
+export async function pull(root: string, mode: PullMode = 'ff'): Promise<{ output: string; diverged?: { ahead: number; behind: number }; conflict?: { files: string[] } }> {
   if (!pullModes.includes(mode)) throw new Error('Pull の方法が正しくありません。');
   const current = await status(root);
   if (!current.available || !current.upstream) throw new Error('追跡先のある Git ブランチを開いてください。');
@@ -65,8 +65,10 @@ export async function pull(root: string, mode: PullMode = 'ff'): Promise<{ outpu
     output += await git(root, mode === 'merge' ? ['merge', '--no-ff', '--no-edit', '@{upstream}'] : ['rebase', '@{upstream}']);
     return { output };
   } catch (error) {
+    const files = (await git(root, ['diff', '--name-only', '--diff-filter=U']).catch(() => '')).split('\n').map(file => file.trim()).filter(Boolean);
     await git(root, [mode, '--abort']).catch(() => '');
-    throw new Error(`${mode === 'merge' ? 'マージ' : 'リベース'}できなかったため中止し、Pull 前の状態に戻しました。競合は Git クライアントで解消してください。\n${(error as Error).message}`);
+    if (files.length) return { output: `${output}${(error as Error).message}\n`, conflict: { files } };
+    throw new Error(`${mode === 'merge' ? 'マージ' : 'リベース'}できなかったため中止し、Pull 前の状態に戻しました。\n${(error as Error).message}`);
   }
 }
 
@@ -74,6 +76,12 @@ export async function push(root: string) {
   const current = await status(root);
   if (!current.available || !current.remote) throw new Error('origin リモートが設定されていません。');
   if (!current.branch || current.branch === '(detached)') throw new Error('ブランチをチェックアウトしてください。');
-  if (current.upstream) return git(root, ['push']);
-  return git(root, ['push', '--set-upstream', 'origin', current.branch]);
+  try {
+    if (current.upstream) return await git(root, ['push']);
+    return await git(root, ['push', '--set-upstream', 'origin', current.branch]);
+  } catch (error) {
+    const message = (error as Error).message;
+    if (/non-fast-forward|\[rejected\]|fetch first/.test(message)) throw new Error(`リモートに新しいコミットがあるため Push できませんでした。未コミットの変更が残っていると先に取り込めません。残りの変更もコミットしてから、もう一度 Sync（F5）か Commit & Push を実行してください。\n${message}`);
+    throw error;
+  }
 }

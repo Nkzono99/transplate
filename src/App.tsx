@@ -125,6 +125,10 @@ export function App() {
   const afterSave = useRef<'next' | 'flag' | undefined>(undefined);
   const selectionAnchor = useRef<{ id: string; position: number } | undefined>(undefined);
   const [pdfCommand, setPdfCommand] = useState<PdfKeyboardCommand>();
+  /** A pull that conflicted and was undone; comments can be re-applied onto the remote version. */
+  const [conflict, setConflict] = useState<{ files: string[] } | null>(null);
+  /** Comments whose sentence was gone after re-applying, placed near their old position. */
+  const [approximate, setApproximate] = useState<string[]>([]);
   /** 0 while the find bar is closed; each Ctrl+F increments it to focus the input again. */
   const [find, setFind] = useState(0);
   /** Narrow screens show the outline over the manuscript on request. */
@@ -634,9 +638,21 @@ export function App() {
       setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setPickedFiles([]); setDiff(''); if (!push) setNotice('コミットしました');
     });
     // A failed push leaves the commit in place; the error banner says so and Push can be retried.
-    if (committed && push) await perform('Push 中', () => api.push(), r => {
-      setProject(r.project); setAssetVersion(value => value + 1); setLog(`${committed.output}\n${r.output}`); setNotice('コミットして Push しました');
-    });
+    if (committed && push) await pullThenPush(committed.project, 'コミットして Push しました');
+  }
+
+  /**
+   * Brings in the remote before pushing, as Sync does, so a push is not refused for being behind.
+   * Pull needs a clean tree; with other changes left uncommitted the push is tried as it is.
+   */
+  async function pullThenPush(current: Project, done: string) {
+    if (current.git.upstream && !current.git.files.length) {
+      const pulled = await pullStep(syncRebase ? 'rebase' : undefined);
+      if (!pulled) return;
+      if (pulled.diverged || pulled.conflict) { syncing.current = true; return; }
+      current = pulled.project;
+    }
+    await finishSync(current, true, done);
   }
 
   /** Files committed without asking: manuscripts with review comments and the saved pairs. */
@@ -657,6 +673,13 @@ export function App() {
     syncing.current = false;
     let current = await perform('状態を確認', () => api.refresh(), p => setProject(p));
     if (!current) return;
+    // The browser version merges remote changes under uncommitted ones, so it brings them in first.
+    if (web && current.git.upstream) {
+      const pulled = await pullStep();
+      if (!pulled) return;
+      if (pulled.conflict) { syncing.current = true; return; }
+      current = pulled.project;
+    }
     const files = reviewedFiles(current);
     if (current.git.files.length > files.length) {
       setError('添削以外の変更があります。コミットするファイルを選んでください。');
@@ -671,17 +694,17 @@ export function App() {
       // With automatic rebase a fast-forward still happens as usual; only a diverged history is rebased.
       const pulled = await pullStep(syncRebase ? 'rebase' : undefined);
       if (!pulled) return;
-      if (pulled.diverged) { syncing.current = true; return; }
+      if (pulled.diverged || pulled.conflict) { syncing.current = true; return; }
       current = pulled.project;
     }
     await finishSync(current, !!files.length);
   }
-  async function finishSync(current: Project, committed: boolean) {
+  async function finishSync(current: Project, committed: boolean, done = '同期しました') {
     syncing.current = false;
     if (!current.git.remote) { setNotice(committed ? 'コミットしました' : '同期済みです'); return; }
     // The browser version's commits are already on GitHub, so nothing is left to push.
     if (current.git.upstream && !current.git.ahead) { setNotice(committed ? '同期しました' : '同期済みです'); return; }
-    await perform('Push 中', () => api!.push(), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('同期しました'); });
+    await perform('Push 中', () => api!.push(), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice(done); });
   }
 
   /** The counterpart of the first paragraph on screen, placed as the current one is. */
@@ -755,7 +778,9 @@ export function App() {
     setPullChoice(null);
     return perform(mode === 'merge' ? 'マージ中' : mode === 'rebase' ? 'リベース中' : 'Pull 中', () => api!.pull(mode), r => {
       setLog(r.output);
+      setConflict(null);
       if (r.diverged) { setProject(r.project); setPullChoice(r.diverged); return; }
+      if (r.conflict) { setProject(r.project); setConflict(r.conflict); return; }
       ++sequence.current;
       reviewMarks.recordPull(r.project.root, r.changedSentences);
       setProject(r.project);
@@ -768,9 +793,22 @@ export function App() {
     const resumed = syncing.current;
     const result = await pullStep(mode);
     // A Sync that stopped for the merge/rebase choice goes on to push.
-    if (resumed && result && !result.diverged) await finishSync(result.project, false);
+    if (resumed && result && !result.diverged && !result.conflict) await finishSync(result.project, false);
     else if (!result) syncing.current = false;
   };
+  /** Takes the remote version with this side's comments put back, then lets an interrupted Sync go on. */
+  async function reapply() {
+    if (!api || busy) return;
+    const resume = syncing.current;
+    setConflict(null);
+    const result = await perform('コメントを付け直し中', () => api.reapplyComments(), r => {
+      ++sequence.current;
+      setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setSelection(null);
+      setApproximate(r.approximate);
+      setNotice('リモートの変更を取り込み、コメントを付け直しました');
+    });
+    if (result && resume) await sync();
+  }
   const actionBar = <div className="touch-toolbar" role="toolbar" aria-label="選択した文の操作">
             <button aria-label="前の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(-1)}><ChevronUp size={18} /></button>
             <button aria-label="次の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(1)}><ChevronDown size={18} /></button>
@@ -846,6 +884,18 @@ export function App() {
       <button className="button-outline" onClick={() => pull('merge')}>マージで取り込む</button>
       <button className="button-outline" onClick={() => pull('rebase')}>リベースで取り込む</button>
       <button className="icon-button" title="閉じる" aria-label="Pull の選択を閉じる" onClick={() => { syncing.current = false; setPullChoice(null); }}><X size={14} /></button>
+    </div>}
+    {conflict && !busy && <div className="handoff-bar pull-choice conflict-choice" role="alert">
+      <GitBranch size={14} aria-hidden="true" />
+      <span className="handoff-summary"><strong>リモートの変更と競合したため、取り込みを中止して元に戻しました</strong><small>競合: {conflict.files.slice(0, 3).join('、')}{conflict.files.length > 3 ? ` ほか ${conflict.files.length - 3} 件` : ''}。リモートの原稿を優先し、手元で付けたコメントを同じ文の前に付け直せます。本文を手元でも書き換えていた場合は Git クライアントで解消してください。</small></span>
+      <button className="button-dark" onClick={() => void reapply()}>コメントを付け直して取り込む</button>
+      <button className="icon-button" title="閉じる" aria-label="競合の案内を閉じる" onClick={() => { syncing.current = false; setConflict(null); }}><X size={14} /></button>
+    </div>}
+    {approximate.length > 0 && !busy && <div className="handoff-bar pull-choice" role="status">
+      <MessageSquare size={14} aria-hidden="true" />
+      <span className="handoff-summary"><strong>元の文が見つからなかったコメント {approximate.length} 件を、近い段落の前に置きました</strong><small>{approximate.slice(0, 3).map(quote => `「${quote.slice(0, 40)}」`).join(' ')}{approximate.length > 3 ? ' ほか' : ''}　右側の「コメント」一覧から場所を確認し、必要なら付け直してください。</small></span>
+      <button className="button-outline" onClick={() => { setSideTab('comments'); setApproximate([]); }}>コメント一覧を開く</button>
+      <button className="icon-button" title="閉じる" aria-label="付け直しの案内を閉じる" onClick={() => setApproximate([])}><X size={14} /></button>
     </div>}
     {busy && <div className="busy-bar"><LoaderCircle className="spin" size={13} />{busy}…</div>}
     {notice && <div className="toast" role="status"><Check size={16} />{notice}</div>}
@@ -965,7 +1015,7 @@ export function App() {
     {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setModal(null); }}><section className={`modal ${modal === 'git' ? 'git-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'clone' ? (web ? 'GitHub から開く' : 'GitHub からクローン') : modal === 'git' ? 'Commit & Push' : '実行ログ'}><div className="modal-heading"><h2>{modal === 'clone' ? <><Github size={20} />{web ? 'GitHub から開く' : 'GitHub からクローン'}</> : modal === 'git' ? <><GitCommitHorizontal size={21} />Commit & Push</> : '実行ログ'}</h2><button className="icon-button" aria-label="閉じる" disabled={!!busy} onClick={() => setModal(null)}><X size={18} /></button></div>
       {modal === 'clone' && api ? <CloneForm api={api} busy={!!busy} url={cloneURL} onURLChange={setCloneURL} onClone={request => {
         void perform(web ? 'ダウンロード中' : 'クローン中', () => api.clone(request), p => { if (p) { rememberView(); displayProject(p); } });
-      }} /> : modal === 'log' ? <pre className="log-output">{log || 'まだ実行ログはありません。'}</pre> : project && <><div className="git-summary"><GitBranch size={14} />{project.git.branch}<span>↑{project.git.ahead} 未 Push · ↓{project.git.behind}</span></div><p className="small muted">コミットするファイルを選択してください。添削のある原稿と、保存した対応情報が初期選択されます。</p><div className="file-list">{project.git.files.length ? project.git.files.map(f => <label key={f.path}><input type="checkbox" checked={pickedFiles.includes(f.path)} onChange={e => { setPickedFiles(current => e.target.checked ? [...current, f.path] : current.filter(p => p !== f.path)); setDiff(''); }} /><code>{f.status}</code><span>{f.path}</span></label>) : <div className="clean-tree"><Check size={16} />変更はすべてコミット済みです。</div>}</div><button className="quiet" disabled={!pickedFiles.length || !!busy} onClick={() => void perform('差分を取得', () => api!.diff(pickedFiles), setDiff)}><Code2 size={14} />選択ファイルの差分を見る</button>{diff && <pre className="diff-output">{diff}</pre>}<label>コミットメッセージ<input value={message} onChange={e => setMessage(e.target.value)} /></label><div className="git-buttons"><label className="git-push-option"><input type="checkbox" checked={pushAfterCommit} disabled={!!busy} onChange={event => setPushAfterCommit(event.target.checked)} />コミット後に続けて Push する</label><button className={pushAfterCommit && project.git.remote ? 'button-dark' : 'button-outline'} disabled={!pickedFiles.length || !message.trim() || !!busy} onClick={() => void commitPicked()}><GitCommitHorizontal size={15} />{pushAfterCommit && project.git.remote ? 'Commit & Push' : 'Commit'}</button><button className={pushAfterCommit && project.git.remote ? 'button-outline' : 'button-dark'} disabled={!project.git.remote || !!busy} onClick={() => void perform('Push 中', () => api!.push(), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('Push が完了しました'); })}><ArrowUp size={15} />Push{project.git.ahead > 0 && ` (${project.git.ahead})`}</button></div><div className="remote-label">{project.git.remote || 'リモートが未設定です。Git で origin を設定してください。'}</div></>}
+      }} /> : modal === 'log' ? <pre className="log-output">{log || 'まだ実行ログはありません。'}</pre> : project && <><div className="git-summary"><GitBranch size={14} />{project.git.branch}<span>↑{project.git.ahead} 未 Push · ↓{project.git.behind}</span></div><p className="small muted">コミットするファイルを選択してください。添削のある原稿と、保存した対応情報が初期選択されます。</p><div className="file-list">{project.git.files.length ? project.git.files.map(f => <label key={f.path}><input type="checkbox" checked={pickedFiles.includes(f.path)} onChange={e => { setPickedFiles(current => e.target.checked ? [...current, f.path] : current.filter(p => p !== f.path)); setDiff(''); }} /><code>{f.status}</code><span>{f.path}</span></label>) : <div className="clean-tree"><Check size={16} />変更はすべてコミット済みです。</div>}</div><button className="quiet" disabled={!pickedFiles.length || !!busy} onClick={() => void perform('差分を取得', () => api!.diff(pickedFiles), setDiff)}><Code2 size={14} />選択ファイルの差分を見る</button>{diff && <pre className="diff-output">{diff}</pre>}<label>コミットメッセージ<input value={message} onChange={e => setMessage(e.target.value)} /></label><div className="git-buttons"><label className="git-push-option"><input type="checkbox" checked={pushAfterCommit} disabled={!!busy} onChange={event => setPushAfterCommit(event.target.checked)} />コミット後に続けて Push する</label><button className={pushAfterCommit && project.git.remote ? 'button-dark' : 'button-outline'} disabled={!pickedFiles.length || !message.trim() || !!busy} onClick={() => void commitPicked()}><GitCommitHorizontal size={15} />{pushAfterCommit && project.git.remote ? 'Commit & Push' : 'Commit'}</button><button className={pushAfterCommit && project.git.remote ? 'button-outline' : 'button-dark'} disabled={!project.git.remote || !!busy} onClick={() => void pullThenPush(project, 'Push が完了しました')}><ArrowUp size={15} />Push{project.git.ahead > 0 && ` (${project.git.ahead})`}</button></div><div className="remote-label">{project.git.remote || 'リモートが未設定です。Git で origin を設定してください。'}</div></>}
     </section></div>}
     {commentAction && <button className="selection-comment-action" style={{ left: commentAction.x, top: commentAction.y }} onMouseDown={event => event.preventDefault()} onClick={() => void beginComment(commentAction.request)}><MessageSquare size={14} />コメント</button>}
     <button className="log-button" title="実行ログ" aria-label="実行ログ" onClick={() => setModal('log')}><Code2 size={13} /></button>

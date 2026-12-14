@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { git, pull, push, status } from '../../electron/git';
+import { ProjectService } from '../../electron/project';
 
 test('push and clean ff-only pull work with a real remote', async t => {
   const base = await mkdtemp(path.join(os.tmpdir(), 'transplate-git-remote-'));
@@ -78,8 +79,41 @@ test('diverged pull offers merge or rebase and aborts on conflict', async t => {
   await commitFile(work, 'shared.txt', 'local edit\n');
   const conflicted = await head();
   for (const mode of ['merge', 'rebase'] as const) {
-    await assert.rejects(pull(work, mode), /中止/);
+    assert.deepEqual((await pull(work, mode)).conflict, { files: ['shared.txt'] });
     assert.equal(await head(), conflicted);
     assert.equal((await status(work)).files.length, 0);
   }
+});
+
+test('after a conflict, comments are put back onto the remote manuscript and the old commits are kept', async t => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'transplate-git-reapply-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const origin = path.join(base, 'origin.git'), work = path.join(base, 'work'), second = path.join(base, 'second');
+  await git(base, ['init', '--bare', '--initial-branch=main', origin]);
+  await git(base, ['clone', origin, work]);
+  await cp('examples/demo-paper', work, { recursive: true });
+  for (const repo of [work]) { await git(repo, ['config', 'user.name', 'Test']); await git(repo, ['config', 'user.email', 'test@example.invalid']); }
+  await git(work, ['add', '.']); await git(work, ['commit', '-m', 'initial']); await push(work);
+  await git(base, ['clone', origin, second]);
+  await git(second, ['config', 'user.name', 'Coauthor']); await git(second, ['config', 'user.email', 'coauthor@example.invalid']);
+  const file = 'manuscript/sections/abstract.tex';
+  // The coauthor rewrites the first sentence; here a comment is added right above it.
+  const remoteText = (await readFile(path.join(second, file), 'utf8')).replace('影響を調べた。', '影響を詳しく調べた。');
+  await writeFile(path.join(second, file), remoteText);
+  await git(second, ['commit', '-am', 'coauthor: rewrite']); await push(second);
+  const service = new ProjectService();
+  const project = await service.open(work);
+  const paragraph = project.documents.ja.paragraphs.find(p => p.file === file)!;
+  await service.comment({ paragraphId: paragraph.id, expectedHash: paragraph.hash, quote: '後者を使うと、小さい領域でも基準となる解を再現できた。', body: '再現の条件を書いてください。' });
+  await git(work, ['commit', '-am', 'review: comment']);
+  const before = (await git(work, ['rev-parse', 'HEAD'])).trim();
+  assert.ok((await service.pull('rebase')).conflict);
+  const result = await service.reapplyComments();
+  const text = await readFile(path.join(work, file), 'utf8');
+  assert.ok(text.includes('影響を詳しく調べた。') && text.includes('%> 再現の条件を書いてください。'), text);
+  assert.ok(text.indexOf('%> 再現の条件') < text.indexOf('影響を詳しく調べた。'));
+  assert.deepEqual(result.approximate, []);
+  assert.equal((await git(work, ['rev-list', '--count', '@{upstream}..HEAD'])).trim(), '1');
+  assert.equal((await git(work, ['rev-parse', 'refs/transplate/before-reapply'])).trim(), before);
+  assert.equal((await status(work)).files.length, 0);
 });

@@ -149,6 +149,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle('review:update', (id, body) => service.updateComment(id, body), true);
   handle('project:build', language => service.build(language), true);
   handle('git:pull', mode => service.pull(mode), true);
+  handle('git:reapply', () => service.reapplyComments(), true);
   handle('git:commit', (message, files) => service.commit(message, files), true);
   handle('git:push', () => service.push(), true);
   handle('git:diff', files => service.diff(files));

@@ -1,7 +1,7 @@
 import { ProjectService } from '../../electron/project';
 import type { CloneRequest, DesktopAPI, GitHubRepositories, Project, UpdateState } from '../shared/types';
 import * as github from './github';
-import { clone, rootOf } from './git';
+import { clone, reapply, rootOf } from './git';
 import { checkout, checkouts, loadFiles, saveCheckout } from './store';
 import { mount, workingCopy, WorkingCopy } from './vfs';
 import { diffPatch } from 'node-diff3';
@@ -82,6 +82,10 @@ export const webApi: DesktopAPI = {
   updateComment: (id, body) => service.updateComment(id, body),
   build: async () => { throw new Error('iPad・ブラウザ版では TeX をビルドできません。PC でビルドした PDF をリポジトリに含めると表示できます。'); },
   pull: mode => service.pull(mode),
+  async reapplyComments() {
+    const result = await reapply(workingCopy().meta.root);
+    return { project: await service.refresh(), ...result };
+  },
   commit: (message, files) => service.commit(message, files),
   push: () => service.push(),
   async diff(files) {

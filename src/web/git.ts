@@ -3,6 +3,7 @@ import type { GitStatus, PullMode } from '../shared/types';
 import * as github from './github';
 import { saveFiles, type CheckoutMeta, type FileRecord } from './store';
 import { equal, workingCopy, type WorkingCopy } from './vfs';
+import { mergeAlignments, reapplyComments } from '../../electron/reapply';
 
 /**
  * Git for the browser version, in place of electron/git.ts. Commits go straight to GitHub, so nothing is ever
@@ -50,25 +51,37 @@ export function mergeFile(base: Uint8Array | undefined, local: Uint8Array, remot
   } catch { return; }
 }
 
-/** Brings the branch's remote head into the working copy. */
-async function integrate(copy: WorkingCopy) {
+/**
+ * Brings the branch's remote head into the working copy. With `reapply`, files whose lines conflict get the
+ * remote version with this device's review comments put back, as the desktop version offers after a conflict.
+ */
+async function integrate(copy: WorkingCopy, reapply = false) {
   const { owner, repo, branch, root } = copy.meta;
   const remote = await github.head(owner, repo, branch);
   if (remote === copy.meta.commit) {
     copy.meta = { ...copy.meta, remoteHead: remote, fetchedAt: Date.now() };
     await saveFiles(root, [], copy.meta);
-    return { output: 'Already up to date.\n', changed: [] as string[] };
+    return { output: 'Already up to date.\n', changed: [] as string[], conflicts: [] as string[], approximate: [] as string[] };
   }
   const tree = await github.commitTree(owner, repo, remote);
   const entries = await github.tree(owner, repo, tree);
   const incoming = entries.filter(entry => copy.files.get(entry.path)?.baseSha !== entry.sha);
   const data = await download(owner, repo, incoming);
-  const updates = new Map<string, FileRecord | undefined>(), conflicts: string[] = [];
+  const updates = new Map<string, FileRecord | undefined>(), conflicts: string[] = [], approximate: string[] = [];
   for (const entry of incoming) {
     const record = copy.files.get(entry.path), remoteData = data.get(entry.path);
     const next: FileRecord = { base: remoteData, baseSha: entry.sha };
     if (record?.work !== undefined) {
-      const merged = record.work && remoteData ? mergeFile(record.base, record.work, remoteData) : undefined;
+      let merged = record.work && remoteData ? mergeFile(record.base, record.work, remoteData) : undefined;
+      if (!merged && reapply && record.work && remoteData && record.base) {
+        const [base, local, remote] = [record.base, record.work, remoteData].map(bytes => new TextDecoder().decode(bytes));
+        const content = /(^|\/)alignment\.json$/.test(entry.path) ? mergeAlignments(local, remote) : (() => {
+          const result = reapplyComments(base, local, remote, entry.path, 'ja');
+          if (result) approximate.push(...result.approximate);
+          return result?.content;
+        })();
+        if (content !== undefined) merged = new TextEncoder().encode(content);
+      }
       if (!merged) { conflicts.push(entry.path); continue; }
       if (!equal(merged, remoteData!)) { next.work = merged; next.modified = Date.now(); }
     }
@@ -80,11 +93,11 @@ async function integrate(copy: WorkingCopy) {
     if (record.work) conflicts.push(path);
     else updates.set(path, undefined);
   }
-  if (conflicts.length) throw new Error(`リモートの変更と競合したため取り込みを中止し、元の状態に戻しました。競合したファイル: ${conflicts.slice(0, 5).join(', ')}。PC の Git クライアントで解消してください。`);
+  if (conflicts.length) return { output: '', changed: [], conflicts, approximate };
   copy.meta = { ...copy.meta, commit: remote, tree, remoteHead: remote, fetchedAt: Date.now() };
   for (const [path, record] of updates) record ? copy.files.set(path, record) : copy.files.delete(path);
   await saveFiles(root, updates, copy.meta);
-  return { output: `Updated to ${remote.slice(0, 7)}: ${updates.size} files\n`, changed: [...updates.keys()] };
+  return { output: `Updated to ${remote.slice(0, 7)}: ${updates.size} files\n`, changed: [...updates.keys()], conflicts, approximate };
 }
 
 export async function status(root: string): Promise<GitStatus> {
@@ -92,8 +105,18 @@ export async function status(root: string): Promise<GitStatus> {
   return { available: true, branch, upstream: `origin/${branch}`, remote: `https://github.com/${owner}/${repo}`, ahead: 0, behind: remoteHead && remoteHead !== commit ? 1 : 0, files: copy.changes() };
 }
 
-export async function pull(root: string, _mode?: PullMode): Promise<{ output: string; diverged?: { ahead: number; behind: number } }> {
-  return { output: (await integrate(workingCopy(root))).output };
+const conflictMessage = (files: string[]) => `リモートの変更と競合したため取り込みを中止し、元の状態に戻しました。競合したファイル: ${files.slice(0, 5).join(', ')}`;
+
+export async function pull(root: string, _mode?: PullMode): Promise<{ output: string; diverged?: { ahead: number; behind: number }; conflict?: { files: string[] } }> {
+  const result = await integrate(workingCopy(root));
+  return result.conflicts.length ? { output: `${conflictMessage(result.conflicts)}\n`, conflict: { files: result.conflicts } } : { output: result.output };
+}
+
+/** The remote version with this device's comments put back, for files that conflict. */
+export async function reapply(root: string) {
+  const result = await integrate(workingCopy(root), true);
+  if (result.conflicts.length) throw new Error(`コメント以外の変更が競合しているため付け直せません: ${result.conflicts.slice(0, 5).join(', ')}。PC の Git クライアントで解消してください。`);
+  return { output: result.output, approximate: result.approximate };
 }
 
 export async function commit(root: string, message: string, files: string[], retried = false): Promise<string> {
@@ -104,7 +127,8 @@ export async function commit(root: string, message: string, files: string[], ret
   const changed = new Set(copy.changes().map(change => change.path));
   if (!selected.length || selected.some(file => !changed.has(file))) throw new Error('変更ファイルを選び直してください。');
   // Commit on top of the remote head, as Sync's rebase does.
-  await integrate(copy);
+  const integrated = await integrate(copy);
+  if (integrated.conflicts.length) throw new Error(`${conflictMessage(integrated.conflicts)}。Sync を実行すると、コメントを付け直して取り込めます。`);
   const { owner, repo, branch } = copy.meta;
   const entries = await Promise.all(selected.map(async path => {
     const work = copy.files.get(path)?.work;

@@ -39,6 +39,7 @@ const api: DesktopAPI = {
   updateComment: (id, body) => ipcRenderer.invoke('review:update', id, body),
   build: language => ipcRenderer.invoke('project:build', language),
   pull: (mode?: string) => ipcRenderer.invoke('git:pull', mode),
+  reapplyComments: () => ipcRenderer.invoke('git:reapply'),
   commit: (message, files) => ipcRenderer.invoke('git:commit', message, files),
   push: () => ipcRenderer.invoke('git:push'),
   diff: files => ipcRenderer.invoke('git:diff', files),

@@ -13,6 +13,7 @@ import * as repository from './git';
 import { resolveSelection } from '../src/shared/review-selection';
 import { loadTexContext } from './tex-context';
 import { auxReferences } from './math-numbering';
+import { mergeAlignments, reapplyComments } from './reapply';
 import { readable } from '../src/shared/manuscript-text';
 import { expandTexMacros, resolveTexReferences } from '../src/shared/tex';
 import { changedSentenceKeys } from '../src/shared/reading-progress';
@@ -319,15 +320,60 @@ export class ProjectService {
     // Read the working tree again in case another editor committed changes since the last reload.
     // A missing or invalid manuscript may itself be repaired by the incoming commit.
     const before = await this.refresh(false).catch(() => undefined);
-    const { output, diverged } = await repository.pull(this.root, mode);
+    const { output, diverged, conflict } = await repository.pull(this.root, mode);
     const project = await this.refresh();
     if (diverged) return { project, output, diverged };
+    if (conflict) return { project, output, conflict };
     const changedSentences = before && {
       ja: changedSentenceKeys(before.documents.ja, project.documents.ja),
       en: changedSentenceKeys(before.documents.en, project.documents.en),
     };
     return { project, output, changedSentences };
   }
+  /**
+   * After a conflict, rebuilds this branch on the remote one: the remote files, with the review comments of the
+   * local commits put back. Only comment lines may differ where both sides changed a file. The old commits stay
+   * reachable from refs/transplate/before-reapply.
+   */
+  async reapplyComments() {
+    const current = await repository.status(this.root);
+    if (!current.available || !current.upstream) throw new Error('追跡先のある Git ブランチを開いてください。');
+    if (current.files.length) throw new Error('変更をコミットしてから実行してください。');
+    const git = (args: string[]) => repository.git(this.root, args);
+    let output = await git(['fetch']);
+    const base = (await git(['merge-base', 'HEAD', '@{upstream}'])).trim();
+    const list = async (from: string, to: string) => (await git(['diff', '--name-only', '--no-renames', from, to])).split('\n').map(file => file.trim()).filter(Boolean);
+    const ours = await list(base, 'HEAD'), theirs = new Set(await list(base, '@{upstream}'));
+    const show = (revision: string, file: string) => git(['show', `${revision}:${file}`]).catch(() => undefined);
+    const languageOf = (file: string): Language => this.project?.comments.find(comment => comment.file === file)?.language
+      ?? (this.project?.documents.en.paragraphs.some(paragraph => paragraph.file === file) ? 'en' : 'ja');
+    const writes = new Map<string, string>(), approximate: string[] = [];
+    let placed = 0;
+    for (const file of ours) {
+      const local = await show('HEAD', file);
+      if (local === undefined) throw new Error(`手元で削除したファイルがあるため付け直せません: ${file}。Git クライアントで解消してください。`);
+      if (!theirs.has(file)) { writes.set(file, local); continue; }
+      const remote = await show('@{upstream}', file), original = await show(base, file) ?? '';
+      if (remote === undefined) throw new Error(`リモートで削除されたファイルがあるため付け直せません: ${file}。`);
+      if (/(^|\/)alignment\.json$/.test(file)) { const merged = mergeAlignments(local, remote); if (merged) { writes.set(file, merged); continue; } }
+      const result = reapplyComments(original, local, remote, file, languageOf(file));
+      if (!result) throw new Error(`コメント以外の変更が競合しているため付け直せません: ${file}。Git クライアントで解消してください。`);
+      writes.set(file, result.content); placed += result.placed; approximate.push(...result.approximate);
+    }
+    // The previous commits stay reachable, in case anything needs to be recovered by hand.
+    await git(['update-ref', 'refs/transplate/before-reapply', 'HEAD']);
+    output += await git(['reset', '--keep', '@{upstream}']);
+    for (const [file, content] of writes) {
+      const target = path.join(this.root, file);
+      await mkdir(path.dirname(target), { recursive: true });
+      await inside(this.root, portable(path.relative(this.root, path.dirname(target))));
+      await writeFile(target, content, 'utf8');
+    }
+    const changed = (await repository.status(this.root)).files.map(file => file.path);
+    if (changed.length) output += await repository.commit(this.root, `review: コメントを付け直して取り込み（${placed} 件）`, changed);
+    return { project: await this.refresh(), output, approximate };
+  }
+
   async commit(message: string, files: string[]) { const output = await repository.commit(this.root, message, files); return { project: await this.refresh(), output }; }
   async push() { const output = await repository.push(this.root); return { project: await this.refresh(), output }; }
   async diff(files: string[]) {

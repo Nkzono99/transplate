@@ -95,7 +95,10 @@ export interface OperationResult { project: Project; output: string }
 export const pullModes = ['ff', 'merge', 'rebase'] as const;
 /** ff: fast-forward only; merge: `merge --no-ff`; rebase: rebase local commits onto the upstream. */
 export type PullMode = typeof pullModes[number];
-export type PullResult = OperationResult & { changedSentences?: Record<Language, string[]>; diverged?: { ahead: number; behind: number } };
+/** `conflict`: the merge or rebase was aborted and the branch restored; comments can be re-applied instead. */
+export type PullResult = OperationResult & { changedSentences?: Record<Language, string[]>; diverged?: { ahead: number; behind: number }; conflict?: { files: string[] } };
+/** `approximate`: quotes of comments whose sentence was not found and that were placed nearby. */
+export type ReapplyResult = OperationResult & { approximate: string[] };
 export interface GitHubRepository { name: string; visibility: 'public' | 'private' | 'internal' }
 export type GitHubRepositories =
   | { status: 'ready'; account: string; repositories: GitHubRepository[] }
@@ -141,6 +144,8 @@ export interface DesktopAPI {
   updateComment(id: string, body: string): Promise<Project>;
   build(language: Language): Promise<OperationResult>;
   pull(mode?: PullMode): Promise<PullResult>;
+  /** After a conflict: take the remote version and put this side's review comments back onto it. */
+  reapplyComments(): Promise<ReapplyResult>;
   commit(message: string, files: string[]): Promise<OperationResult>;
   push(): Promise<OperationResult>;
   diff(files: string[]): Promise<string>;

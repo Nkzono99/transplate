@@ -782,6 +782,35 @@ async function checkSync() {
   assert.equal(git(['rev-parse', '@{u}']), git(['rev-parse', 'HEAD']));
   assert.match(git(['log', '--format=%s', '-4']), /coauthor: add notes[\s\S]*review:|review:[\s\S]*coauthor: add notes/);
   await toggle(false);
+  // Commit & Push also brings in a remote that moved on, instead of having the push refused.
+  remote(['pull', '--rebase']);
+  await writeFile(path.join(other, 'NOTES.md'), 'Coauthor note, revised\n');
+  remote(['commit', '-am', 'coauthor: revise notes']); remote(['push']);
+  await writeFile(reviewed, `${await readFile(reviewed, 'utf8')}%> commit and push check\n`);
+  await window.getByRole('button', { name: '再読込み', exact: true }).or(window.getByRole('button', { name: '原稿を再読込み' })).first().click();
+  await window.locator('.header-actions').getByRole('button', { name: /^Commit & Push/ }).click();
+  await window.getByRole('dialog', { name: 'Commit & Push' }).getByRole('button', { name: 'Commit & Push', exact: true }).click();
+  await window.getByText('コミットして Push しました', { exact: true }).waitFor();
+  assert.equal(git(['rev-parse', '@{u}']), git(['rev-parse', 'HEAD']));
+  assert.match(git(['log', '--format=%s', '-3']), /coauthor: revise notes/);
+  await window.getByRole('button', { name: '閉じる', exact: true }).click();
+
+  // A coauthor commented on the same sentence and rewrote it: the pull conflicts and is undone, and this
+  // side's comment can be put back onto their version.
+  remote(['pull', '--rebase']);
+  const theirs = path.join(other, 'manuscript/sections/abstract.tex');
+  await writeFile(theirs, (await readFile(theirs, 'utf8')).replace(/^本研究では(.*)影響を調べた。/m, '%\n%> [selection] 本研究では$1影響を調べた。\n%> coauthor comment\n本研究では$1影響を詳しく調べた。'));
+  remote(['commit', '-am', 'coauthor: rewrite abstract']); remote(['push']);
+  const mine = await readFile(reviewed, 'utf8');
+  await writeFile(reviewed, mine.replace(/^本研究では/m, '%\n%> [selection] 本研究では、境界条件が粒子シミュレーションの計算結果に与える影響を調べた。\n%> conflict check\n本研究では'));
+  await window.keyboard.press('F5');
+  const reapply = window.getByRole('button', { name: 'コメントを付け直して取り込む', exact: true });
+  await reapply.click();
+  await window.getByText('同期しました', { exact: true }).waitFor();
+  const abstract = git(['show', '@{u}:manuscript/sections/abstract.tex']);
+  assert.ok(abstract.includes('影響を詳しく調べた。') && abstract.includes('%> conflict check') && abstract.includes('%> coauthor comment'), abstract);
+  assert.equal(git(['rev-parse', '@{u}']), git(['rev-parse', 'HEAD']));
+  assert.equal(git(['status', '--porcelain']).trim(), '');
 }
 
 async function checkPreview(reader) {
