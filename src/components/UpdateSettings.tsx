@@ -30,7 +30,7 @@ function Toggle({ title, description, toggle }: { title: string; description?: s
   return <label className="setting-toggle"><input type="checkbox" role="switch" aria-label={title} checked={toggle.checked} disabled={toggle.disabled} onChange={event => toggle.onChange(event.target.checked)} /><span>{description}</span></label>;
 }
 
-export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSelect, onFocusCommentChange, interaction, onInteractionChange, fonts, onFontChange, quickComments, onQuickCommentsChange, readingMode, onReadingModeChange, gitSync, onGitSyncChange, syncRebase, onSyncRebaseChange, pushAfterCommit, onPushAfterCommitChange }: {
+export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSelect, onFocusCommentChange, interaction, onInteractionChange, fonts, onFontChange, quickComments, onQuickCommentsChange, readingMode, onReadingModeChange, gitSync, onGitSyncChange, syncRebase, onSyncRebaseChange, longPressFlip, onLongPressFlipChange, pushAfterCommit, onPushAfterCommitChange }: {
   state: UpdateState | null; close: () => void; prepare: () => void; busy: boolean;
   focusCommentOnSelect: boolean; onFocusCommentChange: (enabled: boolean) => void;
   interaction: InteractionSettings; onInteractionChange: (value: InteractionSettings) => void;
@@ -39,6 +39,8 @@ export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSele
   readingMode: boolean; onReadingModeChange(enabled: boolean): void;
   gitSync: boolean; onGitSyncChange(enabled: boolean): void;
   syncRebase: boolean; onSyncRebaseChange(enabled: boolean): void;
+  /** Only on touch screens. */
+  longPressFlip?: boolean; onLongPressFlipChange(enabled: boolean): void;
   pushAfterCommit: boolean; onPushAfterCommitChange(enabled: boolean): void;
 }) {
   const [error, setError] = useState('');
@@ -82,6 +84,8 @@ export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSele
     { id: 'keys', section: 'controls', title: 'キーの割り当て', description: 'キー表示をクリックして、新しいキーを押すと変更できます。Esc で取り消します。', keywords: `keyboard shortcut ショートカット ${Object.values(keyNames).join(' ')}`,
       modified: keysChanged, control: <><KeyBindings value={interaction} onChange={onInteractionChange} />
         <button className="setting-link" onClick={() => onInteractionChange({ ...defaultInteraction })}><RotateCcw size={12} />操作設定を初期値に戻す</button></> },
+    ...(longPressFlip === undefined ? [] : [{ id: 'long-press-flip', section: 'controls' as const, title: '長押しで文を反転する', description: '本文の文を長押しすると反転します。オフにすると、長押しで文字の範囲を選び、その部分を引用してコメントできます。', keywords: 'touch タッチ 長押し 反転 選択 引用 ipad iphone',
+      modified: !longPressFlip, reset: () => onLongPressFlipChange(true), toggle: { checked: longPressFlip, onChange: onLongPressFlipChange } }]),
     { id: 'focus-comment', section: 'controls', title: '文の選択後にコメント欄へフォーカス', description: '本文や PDF で文を選ぶと、そのままコメントを入力できます。矢印キーで移動している間は原稿にフォーカスを保ちます。', keywords: 'focus フォーカス 入力',
       modified: focusCommentOnSelect, reset: () => onFocusCommentChange(false), toggle: { checked: focusCommentOnSelect, onChange: onFocusCommentChange } },
     { id: 'quick-comments', section: 'comments', title: '定型コメント', description: '原稿で文を選んで数字キーを押すと、その文へのコメントとして TeX に保存し、次の文へ進みます。コメント欄では Alt＋数字で入力欄に挿入できます。空欄のキーは何もしません。',

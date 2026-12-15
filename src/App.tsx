@@ -76,6 +76,7 @@ export function App() {
   const [gitSync, setGitSync] = useState(() => (localStorage.getItem('transplate.gitSync') ?? String(web)) === 'true');
   /** Sync rebases a diverged history by itself; a conflict aborts it and restores the branch. */
   const [syncRebase, setSyncRebase] = useState(() => localStorage.getItem('transplate.syncRebase') !== 'false');
+  const [longPressFlip, setLongPressFlip] = useState(() => localStorage.getItem('transplate.longPressFlip') !== 'false');
   /** Set while Sync waits for the reader to choose merge or rebase; the push follows the chosen pull. */
   const syncing = useRef(false);
   /** The Sync key handler outlives renders; it calls the current sync. */
@@ -306,6 +307,7 @@ export function App() {
   useEffect(() => { localStorage.setItem('transplate.gitSync', String(gitSync)); }, [gitSync]);
   useEffect(() => { if (!reviewTemporary.current) localStorage.setItem('transplate.reviewPanel', reviewOpen ? 'open' : 'closed'); }, [reviewOpen]);
   useEffect(() => { localStorage.setItem('transplate.syncRebase', String(syncRebase)); }, [syncRebase]);
+  useEffect(() => { localStorage.setItem('transplate.longPressFlip', String(longPressFlip)); }, [longPressFlip]);
   useEffect(() => { localStorage.setItem('transplate.readingMode', String(readingMode)); }, [readingMode]);
   useEffect(() => { localStorage.setItem('transplate.quickComments', JSON.stringify(quickComments)); }, [quickComments]);
   useEffect(() => { if (api) api.recent().then(setRecentProjects).catch(() => {}); }, [project?.root]);
@@ -405,30 +407,44 @@ export function App() {
     shifted.current = false;
     if ((event.target as Element).closest('button,.embedded-figure')) return false;
     const picked = window.getSelection();
-    const element = (node: Node) => (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest<HTMLElement>('[data-paragraph]');
-    let paragraph: HTMLElement | null | undefined;
-    let spans: HTMLElement[] = [];
     const dragging = !!picked?.rangeCount && !picked.isCollapsed && (!right || selectionContainsPoint(picked, event.clientX, event.clientY));
-    if (dragging) {
-      const range = picked!.getRangeAt(0);
-      const start = element(range.startContainer), end = element(range.endContainer);
-      if (!start || start !== end) return false;
-      paragraph = start;
-      spans = [...start.querySelectorAll<HTMLElement>('[data-sentence]')].filter(span => range.intersectsNode(span));
-    } else {
-      const sentence = (event.target as Element).closest<HTMLElement>('[data-sentence]');
-      paragraph = sentence?.closest<HTMLElement>('[data-paragraph]');
-      if (sentence) spans = [sentence];
-    }
-    const indices = [...new Set(spans.flatMap(span => (span.dataset.sourceIndices ?? '').split(',').map(Number)))];
-    if (!paragraph || !indices.length) return false;
-    const request: SelectionRequest = { language, paragraphId: paragraph.dataset.paragraph, quote: dragging ? picked!.toString() : '', sentenceIndices: indices };
+    const request = dragging ? rangeRequest(picked!) : sentenceRequest(event.target as Element);
+    if (!request) return false;
     if (dragging && !modifier && !right) {
       const rect = picked!.getRangeAt(0).getBoundingClientRect(); offerComment(request, { x: rect.left, y: rect.bottom });
     } else void choose({ ...request, interaction: mouseFlips(interaction.mouse, right, modifier) ? 'flip' : undefined });
     return true;
   }
 
+  /** The sentences that text selected within one paragraph touches, quoting the text. */
+  function rangeRequest(picked: Selection): SelectionRequest | undefined {
+    const range = picked.getRangeAt(0);
+    const element = (node: Node) => (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest<HTMLElement>('[data-paragraph]');
+    const paragraph = element(range.startContainer);
+    if (!paragraph?.dataset.paragraph || paragraph !== element(range.endContainer)) return;
+    const spans = [...paragraph.querySelectorAll<HTMLElement>('[data-sentence]')].filter(span => range.intersectsNode(span));
+    const indices = [...new Set(spans.flatMap(span => (span.dataset.sourceIndices ?? '').split(',').map(Number)))];
+    if (!indices.length) return;
+    return { language, paragraphId: paragraph.dataset.paragraph, quote: picked.toString(), sentenceIndices: indices };
+  }
+  // Without the long-press flip, Safari selects text on a long press but sends no mouse events after adjusting it:
+  // offer the comment once the selection settles.
+  useEffect(() => {
+    if (!touch || longPressFlip) return;
+    let timer = 0;
+    const settle = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const picked = window.getSelection();
+        if (!picked?.rangeCount || picked.isCollapsed || !documentArea.current?.contains(picked.anchorNode)) return;
+        const request = rangeRequest(picked);
+        const rect = picked.getRangeAt(0).getBoundingClientRect();
+        if (request) offerComment(request, { x: rect.left, y: rect.bottom });
+      }, 500);
+    };
+    document.addEventListener('selectionchange', settle);
+    return () => { clearTimeout(timer); document.removeEventListener('selectionchange', settle); };
+  }, [longPressFlip, language, offerComment]);
   /** The sentence under a finger, as a click on it would select it. */
   function sentenceRequest(target: Element): SelectionRequest | undefined {
     if (target.closest('button,.embedded-figure')) return;
@@ -446,7 +462,7 @@ export function App() {
     const current = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: 0, fired: false };
     current.timer = window.setTimeout(() => {
       const picked = window.getSelection();
-      const request = mode !== 'tex' && !(picked && !picked.isCollapsed) ? sentenceRequest(target) : undefined;
+      const request = longPressFlip && mode !== 'tex' && !(picked && !picked.isCollapsed) ? sentenceRequest(target) : undefined;
       if (!request) return;
       current.fired = true; tapHandled.current = performance.now(); lastTap.current = undefined;
       void choose({ ...request, interaction: 'flip' });
@@ -888,7 +904,7 @@ export function App() {
           </div>;
   const comments = useMemo(() => project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [], [project?.comments, commentFilter]);
 
-  return <PreviewProvider project={project} language={language} assetVersion={assetVersion} fonts={fonts}><div className={`app${shift ? ' is-shifting' : ''}${touch ? ' is-touch' : ''}${phone ? ' is-phone' : ''}`} style={fontStyles}>
+  return <PreviewProvider project={project} language={language} assetVersion={assetVersion} fonts={fonts}><div className={`app${shift ? ' is-shifting' : ''}${touch ? ' is-touch' : ''}${touch && longPressFlip ? ' long-press-flip' : ''}${phone ? ' is-phone' : ''}`} style={fontStyles}>
     <header className="app-header">
       <div className="brand"><span className="brand-symbol"><img src={appIcon} alt="" aria-hidden="true" /></span><span>transplate<span className="brand-period">.</span></span><span className="preview-tag">DESKTOP</span></div>
       <div className="project-switcher">
@@ -1081,7 +1097,7 @@ export function App() {
       readingMenu.trigger.focus({ preventScroll: true });
       setReadingMenu(null);
     }}>この章・節を未読に戻す</button></div>}
-    {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} interaction={interaction} onInteractionChange={setInteraction} fonts={fonts} onFontChange={setFonts} quickComments={quickComments} onQuickCommentsChange={setQuickComments} gitSync={gitSync} onGitSyncChange={setGitSync} syncRebase={syncRebase} onSyncRebaseChange={setSyncRebase} pushAfterCommit={pushAfterCommit} onPushAfterCommitChange={setPushAfterCommit} readingMode={readingMode} onReadingModeChange={enabled => { setReadingMode(enabled); if (enabled) setMode('reader'); }} />}
+    {showUpdates && <UpdateSettings state={updateState} close={() => setShowUpdates(false)} prepare={rememberView} busy={!!busy} focusCommentOnSelect={focusCommentOnSelect} onFocusCommentChange={setFocusCommentOnSelect} interaction={interaction} onInteractionChange={setInteraction} fonts={fonts} onFontChange={setFonts} quickComments={quickComments} onQuickCommentsChange={setQuickComments} gitSync={gitSync} onGitSyncChange={setGitSync} syncRebase={syncRebase} onSyncRebaseChange={setSyncRebase} longPressFlip={touch ? longPressFlip : undefined} onLongPressFlipChange={setLongPressFlip} pushAfterCommit={pushAfterCommit} onPushAfterCommitChange={setPushAfterCommit} readingMode={readingMode} onReadingModeChange={enabled => { setReadingMode(enabled); if (enabled) setMode('reader'); }} />}
     {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setModal(null); }}><section className={`modal ${modal === 'git' ? 'git-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'clone' ? (web ? 'GitHub から開く' : 'GitHub からクローン') : modal === 'git' ? 'Commit & Push' : '実行ログ'}><div className="modal-heading"><h2>{modal === 'clone' ? <><Github size={20} />{web ? 'GitHub から開く' : 'GitHub からクローン'}</> : modal === 'git' ? <><GitCommitHorizontal size={21} />Commit & Push</> : '実行ログ'}</h2><button className="icon-button" aria-label="閉じる" disabled={!!busy} onClick={() => setModal(null)}><X size={18} /></button></div>
       {modal === 'clone' && api ? <CloneForm api={api} busy={!!busy} url={cloneURL} onURLChange={setCloneURL} onClone={request => {
         void perform(web ? 'ダウンロード中' : 'クローン中', () => api.clone(request), p => { if (p) { rememberView(); displayProject(p); } });

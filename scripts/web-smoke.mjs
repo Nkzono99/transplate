@@ -118,6 +118,8 @@ try {
   await sentence(0).dispatchEvent('pointerup', at);
   await sentence(0).dispatchEvent('mouseup', { button: 0, clientX: at.clientX, clientY: at.clientY });
   await page.waitForFunction(() => !document.querySelector('.sentence-flipped'));
+  // Safari would start selecting text on the same long press.
+  assert.equal(await sentence(0).evaluate(node => getComputedStyle(node).webkitUserSelect), 'none');
   await page.screenshot({ path: 'artifacts/web-ipad.png' });
   // Portrait: the outline moves behind a button, leaving the manuscript and the review panel side by side.
   await page.setViewportSize({ width: 834, height: 1194 });
@@ -263,7 +265,11 @@ async function checkPhone() {
     await page.getByRole('menuitem', { name: '設定と更新' }).tap();
     const settings = page.getByRole('dialog', { name: '設定と更新' });
     assert.ok((await settings.boundingBox()).width >= 390);
+    // Without the long-press flip, text can be selected for a quoted comment; Safari sends no mouseup for it.
+    await settings.getByRole('switch', { name: '長押しで文を反転する' }).tap();
     await settings.getByRole('button', { name: '設定を閉じる' }).tap();
+    await sentence(0).evaluate(node => { const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT); let text; while ((text = walker.nextNode()) && text.length < 4); const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, 4); getSelection().removeAllRanges(); getSelection().addRange(range); });
+    await page.locator('.selection-comment-action').waitFor();
     assert.deepEqual(errors, []);
   } catch (error) {
     await page.screenshot({ path: 'artifacts/web-iphone-failure.png' }).catch(() => {});

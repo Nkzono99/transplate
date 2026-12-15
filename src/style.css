@@ -354,6 +354,8 @@
 .is-touch .document-scroll{padding-bottom:96px}
 /* touch-action stops at a scroll container, so the manuscript needs its own to keep Safari from taking double taps as zoom. */
 .is-touch .document-scroll,.is-touch .document-scroll *{touch-action:manipulation}.is-touch .paper{-webkit-touch-callout:none}
+/* A long press flips the sentence, so Safari must not start selecting text there. */
+.is-touch.long-press-flip .manuscript-prose{-webkit-user-select:none;user-select:none}
 .touch-toolbar{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);z-index:18;display:flex;align-items:center;gap:2px;padding:5px;max-width:calc(100% - 24px);overflow-x:auto;border:1px solid var(--theme-border);border-radius:12px;background:color-mix(in srgb,var(--theme-paper) 94%,transparent);backdrop-filter:blur(8px);box-shadow:0 8px 28px color-mix(in srgb,var(--theme-fg) 14%,transparent)}
 .touch-toolbar button{flex-shrink:0;gap:6px;min-width:44px;min-height:44px;padding:0 12px;border-radius:9px;font-size:12px;color:var(--theme-secondary);white-space:nowrap}
 .touch-toolbar button:not(:disabled):active{background:var(--theme-panel)}
