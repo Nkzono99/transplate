@@ -111,7 +111,12 @@ try {
   await toolbar.getByRole('button', { name: '反転' }).tap();
   await page.locator('.sentence-flipped').waitFor();
   assert.match(await sentence(0).innerText(), /We examine/);
-  await toolbar.getByRole('button', { name: '反転' }).tap();
+  // A long press flips back, and the click Safari may send after it does not undo it.
+  const box = await sentence(0).boundingBox(), at = { pointerType: 'touch', isPrimary: true, pointerId: 7, clientX: box.x + 8, clientY: box.y + box.height / 2 };
+  await sentence(0).dispatchEvent('pointerdown', at);
+  await page.waitForTimeout(600);
+  await sentence(0).dispatchEvent('pointerup', at);
+  await sentence(0).dispatchEvent('mouseup', { button: 0, clientX: at.clientX, clientY: at.clientY });
   await page.waitForFunction(() => !document.querySelector('.sentence-flipped'));
   await page.screenshot({ path: 'artifacts/web-ipad.png' });
   // Portrait: the outline moves behind a button, leaving the manuscript and the review panel side by side.

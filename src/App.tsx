@@ -116,6 +116,8 @@ export function App() {
   const sequence = useRef(0);
   const shifted = useRef(false);
   const lastTap = useRef<{ key: string; time: number }>(undefined);
+  const press = useRef<{ id: number; x: number; y: number; timer: number; fired: boolean }>(undefined);
+  const tapHandled = useRef(-Infinity);
   const selectionInput = useRef<HTMLTextAreaElement>(null);
   const [commentHost, setCommentHost] = useState<HTMLElement | null>(null);
   const documentArea = useRef<HTMLDivElement>(null);
@@ -396,6 +398,8 @@ export function App() {
     await choose({ ...request, interaction: undefined }, true);
   }, [choose]);
   function onReaderSelect(event: React.MouseEvent<HTMLElement>, right = false) {
+    // A double tap or a long press already acted on this touch; the mouse events Safari sends after it select nothing.
+    if (touch && performance.now() - tapHandled.current < 700) return true;
     if (!right && event.button !== 0) return false;
     const modifier = shifted.current || event.shiftKey;
     shifted.current = false;
@@ -419,21 +423,55 @@ export function App() {
     const indices = [...new Set(spans.flatMap(span => (span.dataset.sourceIndices ?? '').split(',').map(Number)))];
     if (!paragraph || !indices.length) return false;
     const request: SelectionRequest = { language, paragraphId: paragraph.dataset.paragraph, quote: dragging ? picked!.toString() : '', sentenceIndices: indices };
-    // On a touch screen, tapping the selected sentence again at once reads it, as the toolbar's read button does.
-    if (touch && !dragging && !right) {
-      const key = `${request.paragraphId}|${indices.join(',')}`, now = performance.now(), last = lastTap.current;
-      lastTap.current = { key, time: now };
-      const selected = selection && `${selection.source.id}|${(selection.selectedIndices ?? selection.sentences.flatMap(match => match.sourceIndices)).join(',')}`;
-      if (readingMode && mode !== 'tex' && last?.key === key && now - last.time < 450 && selected === key) {
-        lastTap.current = undefined;
-        toggleSelectedRead();
-        return true;
-      }
-    }
     if (dragging && !modifier && !right) {
       const rect = picked!.getRangeAt(0).getBoundingClientRect(); offerComment(request, { x: rect.left, y: rect.bottom });
     } else void choose({ ...request, interaction: mouseFlips(interaction.mouse, right, modifier) ? 'flip' : undefined });
     return true;
+  }
+
+  /** The sentence under a finger, as a click on it would select it. */
+  function sentenceRequest(target: Element): SelectionRequest | undefined {
+    if (target.closest('button,.embedded-figure')) return;
+    const sentence = target.closest<HTMLElement>('[data-sentence]'), paragraph = sentence?.closest<HTMLElement>('[data-paragraph]');
+    const indices = [...new Set((sentence?.dataset.sourceIndices ?? '').split(',').map(Number))];
+    if (!paragraph?.dataset.paragraph || !indices.length) return;
+    return { language, paragraphId: paragraph.dataset.paragraph, quote: '', sentenceIndices: indices };
+  }
+  // Touch gestures on the manuscript: a long press flips the sentence, a double tap on the selected sentence reads it
+  // (as the toolbar's buttons do). Pointer events are used because Safari may keep the second tap's click to itself.
+  function onTouchDown(event: React.PointerEvent<HTMLElement>) {
+    if (event.pointerType === 'mouse' || !event.isPrimary) return;
+    if (press.current) clearTimeout(press.current.timer);
+    const target = event.target as Element;
+    const current = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: 0, fired: false };
+    current.timer = window.setTimeout(() => {
+      const picked = window.getSelection();
+      const request = mode !== 'tex' && !(picked && !picked.isCollapsed) ? sentenceRequest(target) : undefined;
+      if (!request) return;
+      current.fired = true; tapHandled.current = performance.now(); lastTap.current = undefined;
+      void choose({ ...request, interaction: 'flip' });
+      requestAnimationFrame(() => window.getSelection()?.removeAllRanges());
+    }, 450);
+    press.current = current;
+  }
+  function onTouchMove(event: React.PointerEvent<HTMLElement>) {
+    const current = press.current;
+    if (current?.id === event.pointerId && Math.hypot(event.clientX - current.x, event.clientY - current.y) > 10) { clearTimeout(current.timer); press.current = undefined; }
+  }
+  function onTouchUp(event: React.PointerEvent<HTMLElement>) {
+    const current = press.current;
+    if (current?.id !== event.pointerId) return;
+    clearTimeout(current.timer); press.current = undefined;
+    if (current.fired) { tapHandled.current = performance.now(); window.getSelection()?.removeAllRanges(); return; }
+    if (event.type !== 'pointerup' || Math.hypot(event.clientX - current.x, event.clientY - current.y) > 10) return;
+    const request = sentenceRequest(event.target as Element);
+    const key = request && `${request.paragraphId}|${request.sentenceIndices!.join(',')}`, now = performance.now(), last = lastTap.current;
+    lastTap.current = key ? { key, time: now } : undefined;
+    const selected = selection && `${selection.source.id}|${(selection.selectedIndices ?? selection.sentences.flatMap(match => match.sourceIndices)).join(',')}`;
+    if (key && readingMode && mode !== 'tex' && last?.key === key && now - last.time < 450 && selected === key) {
+      lastTap.current = undefined; tapHandled.current = now;
+      toggleSelectedRead();
+    }
   }
 
   function selectedPositions() {
@@ -983,7 +1021,7 @@ export function App() {
               {mode === 'pdf' && web && <div className="build-banner"><FileText size={19} /><div><strong>PDF がありません</strong><span>現在は本文プレビューです。PC でビルドした PDF をリポジトリに含めると、ここで表示できます。</span></div></div>}
               {mode === 'pdf' && !web && <div className="build-banner"><FileText size={19} /><div><strong>まだ PDF がありません</strong><span>現在は本文プレビューです。TeX をビルドすると組版された PDF を表示します。</span></div><button className="button-outline" disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を作成しました'); })}>TeX をビルド</button></div>}
               <article className={`paper ${mode === 'tex' ? 'source-paper' : 'manuscript-prose'}`} lang={language} style={{ '--reader-scale': zoom } as React.CSSProperties}
-                onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect} onContextMenu={event => { if (interaction.mouse !== 'shift-flip' && onReaderSelect(event, true)) { event.preventDefault(); event.stopPropagation(); } }}>
+                onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect} onPointerDown={touch ? onTouchDown : undefined} onPointerMove={touch ? onTouchMove : undefined} onPointerUp={touch ? onTouchUp : undefined} onPointerCancel={touch ? onTouchUp : undefined} onContextMenu={event => { if (interaction.mouse !== 'shift-flip' && onReaderSelect(event, true)) { event.preventDefault(); event.stopPropagation(); } }}>
                 <div className="paper-eyebrow">{language === 'ja' ? '日本語原稿' : 'ENGLISH MANUSCRIPT'}<span>{mode === 'tex' ? 'TEX SOURCE' : 'READING VIEW'}</span></div><h1>{project.title}</h1><div className="paper-rule" />
                 <ReaderBody paragraphs={paragraphs} headings={sections} commentMasks={commentHighlights?.masks} language={language} code={mode === "tex"} selectedId={selection?.source.id} selectedIndices={selection?.selectedIndices} flips={flips} onComment={beginComment} readingMasks={mode === 'tex' ? undefined : readingSummary?.masks} reviewMasks={reviewMasks} />
                 <div className="paper-end">{language === 'ja' ? '原稿の終わり' : 'END OF MANUSCRIPT'}</div>

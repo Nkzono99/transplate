@@ -1,6 +1,6 @@
 {
   "name": "transplate",
-  "version": "0.2.34",
+  "version": "0.2.35",
   "private": true,
   "description": "Transparent bilingual LaTeX manuscript review desktop",
   "type": "module",
