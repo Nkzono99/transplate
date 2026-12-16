@@ -43,5 +43,7 @@ const api: DesktopAPI = {
   commit: (message, files) => ipcRenderer.invoke('git:commit', message, files),
   push: () => ipcRenderer.invoke('git:push'),
   diff: files => ipcRenderer.invoke('git:diff', files),
+  branches: fetch => ipcRenderer.invoke('git:branches', fetch === true),
+  switchBranch: name => ipcRenderer.invoke('git:switch', name),
 };
 contextBridge.exposeInMainWorld('transplate', api);

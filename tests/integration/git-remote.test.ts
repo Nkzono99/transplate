@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { git, pull, push, status } from '../../electron/git';
+import { branches, git, pull, push, status, switchBranch } from '../../electron/git';
 import { ProjectService } from '../../electron/project';
 
 test('push and clean ff-only pull work with a real remote', async t => {
@@ -116,4 +116,35 @@ test('after a conflict, comments are put back onto the remote manuscript and the
   assert.equal((await git(work, ['rev-list', '--count', '@{upstream}..HEAD'])).trim(), '1');
   assert.equal((await git(work, ['rev-parse', 'refs/transplate/before-reapply'])).trim(), before);
   assert.equal((await status(work)).files.length, 0);
+});
+
+test('a branch pushed from elsewhere is listed after a fetch and switched to, but not over uncommitted comments', async t => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'transplate-git-branch-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const origin = path.join(base, 'origin.git'), work = path.join(base, 'work'), second = path.join(base, 'second');
+  await git(base, ['init', '--bare', '--initial-branch=main', origin]);
+  await git(base, ['clone', origin, work]);
+  await writeFile(path.join(work, 'paper.tex'), 'main draft\n');
+  await git(work, ['add', 'paper.tex']);
+  await git(work, ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'initial']);
+  await push(work);
+  await git(base, ['clone', origin, second]);
+  await git(second, ['switch', '-c', 'trial']);
+  await writeFile(path.join(second, 'paper.tex'), 'trial draft\n');
+  await git(second, ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-am', 'try another opening']);
+  await git(second, ['push', '-u', 'origin', 'trial']);
+
+  assert.deepEqual((await branches(work)).map(branch => branch.name), ['main']);
+  assert.deepEqual((await branches(work, true)).map(({ name, current, remote, subject }) => ({ name, current, remote, subject })), [
+    { name: 'trial', current: false, remote: true, subject: 'try another opening' },
+    { name: 'main', current: true, remote: false, subject: 'initial' },
+  ]);
+  await writeFile(path.join(work, 'paper.tex'), 'main draft\n%> comment\n');
+  await assert.rejects(switchBranch(work, 'trial'), /コミット/);
+  await git(work, ['checkout', '--', 'paper.tex']);
+  await switchBranch(work, 'trial');
+  assert.equal((await readFile(path.join(work, 'paper.tex'), 'utf8')).trim(), 'trial draft');
+  assert.equal((await status(work)).upstream, 'origin/trial');
+  await switchBranch(work, 'main');
+  assert.equal((await readFile(path.join(work, 'paper.tex'), 'utf8')).trim(), 'main draft');
 });

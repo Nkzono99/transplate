@@ -1,5 +1,5 @@
 import { merge } from 'node-diff3';
-import type { GitStatus, PullMode } from '../shared/types';
+import type { GitBranch, GitStatus, PullMode } from '../shared/types';
 import * as github from './github';
 import { saveFiles, type CheckoutMeta, type FileRecord } from './store';
 import { equal, workingCopy, type WorkingCopy } from './vfs';
@@ -156,3 +156,24 @@ export async function commit(root: string, message: string, files: string[], ret
 /** Commits are already on GitHub. */
 export async function push(_root: string) { return 'Everything up-to-date\n'; }
 export async function git(): Promise<string> { throw new Error('ブラウザ版では git コマンドを使えません。'); }
+
+/** Branches on GitHub; without `fetch`, only the one on this device, which needs no network. */
+export async function branches(root: string, fetch = false): Promise<GitBranch[]> {
+  const { owner, repo, branch } = workingCopy(root).meta;
+  const names = fetch ? await github.branches(owner, repo) : [branch];
+  return names.map(name => ({ name, current: name === branch, remote: false }));
+}
+
+/** Downloads the other branch's files in place of this one's; as on the desktop, uncommitted edits must be synced first. */
+export async function switchBranch(root: string, name: string) {
+  const copy = workingCopy(root), previous = copy.meta;
+  if (name === previous.branch) return '';
+  if (copy.changes().some(change => change.status !== '??')) throw new Error('未コミットの変更があります。コメントなどをコミット（Sync）してからブランチを切り替えてください。');
+  if (!(await github.branches(previous.owner, previous.repo)).includes(name)) throw new Error(`ブランチが見つかりません: ${name}`);
+  copy.meta = { ...previous, branch: name };
+  try {
+    const result = await integrate(copy);
+    if (result.conflicts.length) throw new Error(`切り替え先にも同じ名前のファイルがあるため切り替えられません: ${result.conflicts.slice(0, 5).join(', ')}`);
+    return result.output;
+  } catch (error) { copy.meta = previous; throw error; }
+}

@@ -49,6 +49,8 @@ export interface GitStatus {
   behind: number;
   files: GitFile[];
 }
+/** `remote`: only on origin; switching to it creates a local branch that tracks it. */
+export interface GitBranch { name: string; current: boolean; remote: boolean; subject?: string; date?: number }
 export interface Alignment { source: string; target: string; sourceHash: string; targetHash: string }
 export interface Project {
   root: string;
@@ -148,6 +150,10 @@ export interface DesktopAPI {
   reapplyComments(): Promise<ReapplyResult>;
   commit(message: string, files: string[]): Promise<OperationResult>;
   push(): Promise<OperationResult>;
+  /** Branches as last fetched; with `fetch`, asks the remote first, which needs the network. */
+  branches(fetch?: boolean): Promise<GitBranch[]>;
+  /** Refused while tracked files have uncommitted changes, so review comments stay on the branch they were written on. */
+  switchBranch(name: string): Promise<Project>;
   diff(files: string[]): Promise<string>;
 }
 declare global { interface Window { transplate?: DesktopAPI } }

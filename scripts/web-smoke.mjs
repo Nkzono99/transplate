@@ -10,7 +10,9 @@ import assert from 'node:assert/strict';
 
 const sha = () => randomBytes(20).toString('hex');
 class FakeGitHub {
-  blobs = new Map(); trees = new Map(); commits = new Map(); head = '';
+  blobs = new Map(); trees = new Map(); commits = new Map(); refs = new Map();
+  get head() { return this.refs.get('main'); }
+  set head(commit) { this.refs.set('main', commit); }
   constructor(files) {
     const tree = new Map([...files].map(([file, data]) => [file, this.blob(data)]));
     this.head = this.commit('initial', this.tree(tree), null);
@@ -21,9 +23,10 @@ class FakeGitHub {
   files(commit = this.head) { return this.trees.get(this.commits.get(commit).tree); }
   read(file) { return this.blobs.get(this.files().get(file))?.toString('utf8'); }
   /** A coauthor pushing from elsewhere. */
-  push(file, content, message) {
-    const next = new Map(this.files()); next.set(file, this.blob(content));
-    this.head = this.commit(message, this.tree(next), this.head);
+  push(file, content, message, branch = 'main') {
+    const parent = this.refs.get(branch) ?? this.head;
+    const next = new Map(this.files(parent)); next.set(file, this.blob(content));
+    this.refs.set(branch, this.commit(message, this.tree(next), parent));
   }
   log(commit = this.head) { const result = []; for (let id = commit; id; id = this.commits.get(id).parent) result.push(this.commits.get(id).message); return result; }
 }
@@ -59,8 +62,9 @@ async function github(request, response) {
   if (url.pathname === '/user') return reply({ login: 'owner' });
   if (url.pathname === '/user/repos') return reply([{ full_name: 'owner/paper', private: true }]);
   if (p === '') return reply({ default_branch: 'main' });
-  if (p === '/git/ref/heads/main') return reply({ object: { sha: fake.head } });
+  if (p === '/branches') return reply([...fake.refs.keys()].map(name => ({ name })));
   let match;
+  if ((match = /^\/git\/ref\/heads\/(.+)$/.exec(p))) return fake.refs.has(match[1]) ? reply({ object: { sha: fake.refs.get(match[1]) } }) : reply({ message: 'Not Found' }, 404);
   if ((match = /^\/git\/commits\/(\w+)$/.exec(p))) return reply({ tree: { sha: fake.commits.get(match[1]).tree } });
   if ((match = /^\/git\/trees\/(\w+)$/.exec(p))) return reply({ truncated: false, tree: [...fake.trees.get(match[1])].map(([file, id]) => ({ path: file, mode: '100644', type: 'blob', sha: id, size: fake.blobs.get(id).length })) });
   if ((match = /^\/git\/blobs\/(\w+)$/.exec(p)) && request.method === 'GET') { response.writeHead(200); response.end(fake.blobs.get(match[1])); return; }
@@ -208,7 +212,20 @@ try {
   await page.getByRole('button', { name: '対訳とコメントの欄を開く' }).tap();
   await page.locator('.review-tabs button').filter({ hasText: 'コメント' }).tap();
   await page.locator('.comment-body').filter({ hasText: 'スマホから。' }).waitFor();
-  console.log('Web smoke passed: GitHub open, touch review, offline comments and Sync on iPad and iPhone. Screenshots: artifacts/web-ipad.png, artifacts/web-ipad-portrait.png, artifacts/web-iphone.png, artifacts/web-iphone-full.png');
+  // A trial version pushed to another branch can be read, and the reader goes back to main afterwards.
+  fake.push(abstractPath, fake.read(abstractPath).replace(/^本研究では/m, '試しの書き出し。本研究では'), 'trial: another opening', 'trial');
+  const switchTo = async name => {
+    await page.getByRole('button', { name: '論文プロジェクトを切り替え' }).tap();
+    await page.locator('.branch-choice').filter({ hasText: name }).tap();
+    await page.getByText(`${name} に切り替えました`, { exact: true }).waitFor();
+    assert.equal(await page.locator('.header-project .branch-name').innerText(), name);
+  };
+  await switchTo('trial');
+  await page.locator('[data-paragraph]').filter({ hasText: '試しの書き出し' }).first().waitFor();
+  await switchTo('main');
+  await page.waitForFunction(() => ![...document.querySelectorAll('[data-paragraph]')].some(node => node.textContent.includes('試しの書き出し')));
+  assert.deepEqual(errors, []);
+  console.log('Web smoke passed: GitHub open, touch review, offline comments, Sync and branch switching on iPad and iPhone. Screenshots: artifacts/web-ipad.png, artifacts/web-ipad-portrait.png, artifacts/web-iphone.png, artifacts/web-iphone-full.png');
 } catch (error) {
   console.error('Page:', (await page.locator('body').innerText().catch(() => '')).slice(-800), errors);
   await page.screenshot({ path: 'artifacts/web-failure.png' }).catch(() => {});

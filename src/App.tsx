@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronUp, MoreHorizontal, ListTree, Search, Repeat2, CircleCheck, CircleDashed, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
-import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand, PullMode } from './shared/types';
+import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand, PullMode, GitBranch as BranchInfo } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
 import { FloatingComment, openCommentHost } from './components/FloatingComment';
@@ -90,6 +90,8 @@ export function App() {
   const focusAfterSelection = focusCommentOnSelect && !readingMode;
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [projectPicker, setProjectPicker] = useState(false);
+  /** The project menu's branches: those known locally at once, then the remote's when the fetch answers. */
+  const [branchList, setBranchList] = useState<{ branches: BranchInfo[]; checking: boolean; failed?: boolean }>({ branches: [], checking: false });
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [showUpdates, setShowUpdates] = useState(false);
   const [commentAction, setCommentAction] = useState<{ request: SelectionRequest; x: number; y: number } | null>(null);
@@ -238,6 +240,16 @@ export function App() {
     await perform('プロジェクトを切り替え', () => api.activate(root), displayProject);
   }
 
+  async function switchBranch(branch: BranchInfo) {
+    setProjectPicker(false);
+    if (!api || busy || branch.current) return;
+    await perform('ブランチを切り替え', () => api.switchBranch(branch.name), next => {
+      ++sequence.current; syncing.current = false;
+      setProject(next); setAssetVersion(value => value + 1); setSelection(null); setPullChoice(null); setConflict(null);
+      setNotice(`${branch.name} に切り替えました`);
+    });
+  }
+
   const perform = useCallback(async <T,>(label: string, operation: () => Promise<T>, apply?: (result: T) => void) => {
     setBusy(label); setError('');
     try { const result = await operation(); apply?.(result); return result; }
@@ -311,6 +323,14 @@ export function App() {
   useEffect(() => { localStorage.setItem('transplate.readingMode', String(readingMode)); }, [readingMode]);
   useEffect(() => { localStorage.setItem('transplate.quickComments', JSON.stringify(quickComments)); }, [quickComments]);
   useEffect(() => { if (api) api.recent().then(setRecentProjects).catch(() => {}); }, [project?.root]);
+  useEffect(() => {
+    if (!api || !projectPicker || !project?.git.available) return;
+    let live = true;
+    setBranchList({ branches: [], checking: true });
+    api.branches().then(branches => { if (live) setBranchList(list => list.checking ? { ...list, branches } : list); }, () => {});
+    api.branches(true).then(branches => { if (live) setBranchList({ branches, checking: false }); }, () => { if (live) setBranchList(list => ({ ...list, checking: false, failed: true })); });
+    return () => { live = false; };
+  }, [projectPicker, project?.root, project?.git.branch, project?.git.available]);
   useEffect(() => {
     if (scrollToRestore.current === null) return;
     const scroll = scrollToRestore.current; scrollToRestore.current = null;
@@ -913,7 +933,12 @@ export function App() {
           <span className="branch-name" title={project.git.branch || 'Git 未接続'}>{project.git.branch || 'local'}</span>
           {project.git.available && <span className="git-distance" title={`未 Push ${project.git.ahead} · 未 Pull ${project.git.behind}`}>↑{project.git.ahead} ↓{project.git.behind}</span>}
         </> : <span>プロジェクトを選ぶ</span>}<ChevronDown size={13} /></button>
-        {projectPicker && <div className="project-menu"><div className="project-menu-title">論文プロジェクト</div>{recentProjects.map(recent => <button key={recent.root} disabled={!!busy} onClick={() => void activateProject(recent.root)}><span className="project-choice"><strong>{recent.title}</strong><small>{recent.root}</small></span>{project?.root === recent.root && <Check size={14} />}</button>)}<button className="project-menu-open" disabled={!!busy} onClick={() => { if (web) { setProjectPicker(false); setModal('clone'); } else void openProject(); }}>{web ? <><Github size={14} />GitHub から開く</> : <><FolderOpen size={14} />別のプロジェクトを開く</>}</button></div>}
+        {projectPicker && <div className="project-menu"><div className="project-menu-title">論文プロジェクト</div>{recentProjects.map(recent => <button key={recent.root} disabled={!!busy} onClick={() => void activateProject(recent.root)}><span className="project-choice"><strong>{recent.title}</strong><small>{recent.root}</small></span>{project?.root === recent.root && <Check size={14} />}</button>)}
+          {project?.git.available && <>
+            <div className="project-menu-title branch-menu-title"><GitBranch size={11} />ブランチ{branchList.checking ? <LoaderCircle className="spin" size={11} aria-label="リモートを確認中" /> : branchList.failed && <span>リモートを確認できませんでした</span>}</div>
+            {branchList.branches.map(branch => <button key={`${branch.remote}:${branch.name}`} className="branch-choice" disabled={!!busy} aria-current={branch.current || undefined} onClick={() => void switchBranch(branch)}><span className="project-choice"><strong>{branch.name}</strong>{(branch.remote || branch.subject) && <small>{[branch.remote && 'リモートのみ', branch.subject].filter(Boolean).join(' · ')}</small>}</span>{branch.current && <Check size={14} />}</button>)}
+          </>}
+          <button className="project-menu-open" disabled={!!busy} onClick={() => { if (web) { setProjectPicker(false); setModal('clone'); } else void openProject(); }}>{web ? <><Github size={14} />GitHub から開く</> : <><FolderOpen size={14} />別のプロジェクトを開く</>}</button></div>}
       </div>
       {project && <div className="header-reader-controls">
         <button className="icon-button outline-toggle" title="目次" aria-label="目次" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(open => !open)}><ListTree size={16} /></button>

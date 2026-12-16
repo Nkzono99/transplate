@@ -51,6 +51,15 @@ export async function repositories() {
   return result;
 }
 export async function defaultBranch(owner: string, repo: string) { return (await json<{ default_branch: string }>(repoPath(owner, repo))).default_branch; }
+export async function branches(owner: string, repo: string) {
+  const result: { name: string }[] = [];
+  for (let page = 1; page <= 5; page++) {
+    const batch = await json<typeof result>(`${repoPath(owner, repo)}/branches?per_page=100&page=${page}`);
+    result.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return result.map(branch => branch.name);
+}
 export async function head(owner: string, repo: string, branch: string) {
   return (await json<{ object: { sha: string } }>(`${repoPath(owner, repo)}/git/ref/heads/${encodeURIComponent(branch)}`)).object.sha;
 }

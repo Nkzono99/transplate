@@ -1,4 +1,4 @@
-import type { GitStatus, PullMode } from '../src/shared/types';
+import type { GitBranch, GitStatus, PullMode } from '../src/shared/types';
 import { pullModes } from '../src/shared/types';
 import { run } from './process';
 
@@ -84,4 +84,31 @@ export async function push(root: string) {
     if (/non-fast-forward|\[rejected\]|fetch first/.test(message)) throw new Error(`リモートに新しいコミットがあるため Push できませんでした。未コミットの変更が残っていると先に取り込めません。残りの変更もコミットしてから、もう一度 Sync（F5）か Commit & Push を実行してください。\n${message}`);
     throw error;
   }
+}
+
+/** Local branches and those only on origin, most recently committed first. */
+export async function branches(root: string, fetch = false): Promise<GitBranch[]> {
+  if (fetch && (await git(root, ['remote'])).split('\n').includes('origin')) await git(root, ['fetch', '--prune', 'origin']);
+  const output = await git(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%00%(HEAD)%00%(committerdate:unix)%00%(contents:subject)', 'refs/heads', 'refs/remotes/origin']);
+  const all: GitBranch[] = [];
+  for (const line of output.split('\n')) {
+    const [ref, head, date, subject] = line.split('\0');
+    if (subject === undefined) continue;
+    const remote = ref.startsWith('refs/remotes/origin/');
+    if (ref === 'refs/remotes/origin/HEAD' || (!remote && !ref.startsWith('refs/heads/'))) continue;
+    all.push({ name: ref.slice(remote ? 20 : 11), current: head === '*', remote, subject, date: Number(date) * 1000 });
+  }
+  const local = new Set(all.filter(branch => !branch.remote).map(branch => branch.name));
+  return all.filter(branch => !branch.remote || !local.has(branch.name));
+}
+
+/** Review comments are uncommitted edits of tracked files; they must not move to another branch unnoticed. */
+export async function switchBranch(root: string, name: string) {
+  const current = await status(root);
+  if (!current.available) throw new Error('Git リポジトリではありません。');
+  if (current.files.some(file => file.status !== '??')) throw new Error('未コミットの変更があります。コメントなどをコミット（Sync）してからブランチを切り替えてください。');
+  const target = (await branches(root)).find(branch => branch.name === name);
+  if (!target) throw new Error(`ブランチが見つかりません: ${name}`);
+  if (target.current) return '';
+  return git(root, target.remote ? ['switch', '--track', `origin/${name}`] : ['switch', '--no-guess', name]);
 }

@@ -163,6 +163,8 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle('git:commit', (message, files) => service.commit(message, files), true);
   handle('git:push', () => service.push(), true);
   handle('git:diff', files => service.diff(files));
+  handle('git:branches', fetch => service.branches(fetch === true));
+  handle('git:switch', name => { if (typeof name !== 'string' || !name || name.length > 250) throw new Error('ブランチ名が不正です。'); return service.switchBranch(name); }, true);
   if (dev) await window.loadURL(dev); else await window.loadFile(path.join(here, '../dist/index.html'));
 });
 app.on('window-all-closed', () => app.quit());

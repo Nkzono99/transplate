@@ -376,6 +376,17 @@ export class ProjectService {
 
   async commit(message: string, files: string[]) { const output = await repository.commit(this.root, message, files); return { project: await this.refresh(), output }; }
   async push() { const output = await repository.push(this.root); return { project: await this.refresh(), output }; }
+  branches(fetch?: boolean) { return repository.branches(this.root, fetch); }
+  /** A branch whose manuscript cannot be read is left again, so the open project always matches the working tree. */
+  async switchBranch(name: string) {
+    const previous = (await repository.status(this.root)).branch;
+    await repository.switchBranch(this.root, name);
+    try { return await this.refresh(); } catch (error) {
+      const back = previous && previous !== '(detached)' && await repository.switchBranch(this.root, previous).then(() => true, () => false);
+      if (back) await this.refresh().catch(() => undefined);
+      throw new Error(`ブランチ ${name} の原稿を読み込めませんでした。${back ? `${previous} に戻しました。` : ''}\n${(error as Error).message}`);
+    }
+  }
   async diff(files: string[]) {
     const current = await repository.status(this.root);
     if (files.some(file => !current.files.some(f => f.path === file))) throw new Error('変更ファイルを選び直してください。');

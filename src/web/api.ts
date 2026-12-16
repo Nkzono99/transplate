@@ -89,6 +89,8 @@ export const webApi: DesktopAPI = {
     return { project: await service.refresh(), ...result };
   },
   commit: (message, files) => service.commit(message, files),
+  branches: fetch => service.branches(fetch),
+  switchBranch: name => service.switchBranch(name),
   push: () => service.push(),
   async diff(files) {
     const copy = workingCopy();
