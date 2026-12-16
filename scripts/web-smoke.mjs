@@ -82,7 +82,14 @@ async function github(request, response) {
   return reply({ message: `Not handled: ${request.method} ${url.pathname}` }, 404);
 }
 
-const server = await preview({ configFile: 'vite.web.config.ts', preview: { port: 4174, strictPort: true }, plugins: [{ name: 'fake-github', configurePreviewServer(server) { server.middlewares.use('/__github', (request, response) => void github(request, response)); } }] });
+/** Set to a version to publish a new service worker, as a deploy does. */
+let deployed = '';
+async function serviceWorker(request, response, next) {
+  if (!deployed || new URL(request.url, 'http://localhost').pathname !== '/') return next();
+  response.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' });
+  response.end((await readFile('dist-web/sw.js', 'utf8')).replace(/transplate-[\d.]+-/, `transplate-${deployed}-`));
+}
+const server = await preview({ configFile: 'vite.web.config.ts', preview: { port: 4174, strictPort: true }, plugins: [{ name: 'fake-github', configurePreviewServer(server) { server.middlewares.use('/__github', (request, response) => void github(request, response)); server.middlewares.use('/sw.js', (request, response, next) => void serviceWorker(request, response, next)); } }] });
 const browser = await webkit.launch();
 const context = await browser.newContext({ ...devices['iPad Pro 11 landscape'] });
 // iPadOS Safari lacks Map.prototype.getOrInsertComputed, which the modern PDF.js build needs; this WebKit has it.
@@ -224,8 +231,15 @@ try {
   await page.locator('[data-paragraph]').filter({ hasText: '試しの書き出し' }).first().waitFor();
   await switchTo('main');
   await page.waitForFunction(() => ![...document.querySelectorAll('[data-paragraph]')].some(node => node.textContent.includes('試しの書き出し')));
+  // A new deploy is noticed when the home-screen app comes back to the front, and a reload takes it in.
+  deployed = '9.9.9';
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.getByText('新しいバージョン（9.9.9）があります').waitFor({ timeout: 20000 });
+  await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: '再読み込み', exact: true }).tap()]);
+  await page.locator('[data-paragraph]').first().waitFor();
+  assert.equal(await page.getByText('新しいバージョン（9.9.9）があります').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('Web smoke passed: GitHub open, touch review, offline comments, Sync and branch switching on iPad and iPhone. Screenshots: artifacts/web-ipad.png, artifacts/web-ipad-portrait.png, artifacts/web-iphone.png, artifacts/web-iphone-full.png');
+  console.log('Web smoke passed: GitHub open, touch review, offline comments, Sync, branch switching and update notice on iPad and iPhone. Screenshots: artifacts/web-ipad.png, artifacts/web-ipad-portrait.png, artifacts/web-iphone.png, artifacts/web-iphone-full.png');
 } catch (error) {
   console.error('Page:', (await page.locator('body').innerText().catch(() => '')).slice(-800), errors);
   await page.screenshot({ path: 'artifacts/web-failure.png' }).catch(() => {});

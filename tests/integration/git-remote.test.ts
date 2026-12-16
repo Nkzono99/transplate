@@ -135,7 +135,25 @@ test('a branch pushed from elsewhere is listed after a fetch and switched to, bu
   await git(second, ['push', '-u', 'origin', 'trial']);
 
   assert.deepEqual((await branches(work)).map(branch => branch.name), ['main']);
-  assert.deepEqual((await branches(work, true)).map(({ name, current, remote, subject }) => ({ name, current, remote, subject })), [
+  // The menu's fetch and Sync's Git commands take turns instead of meeting at Git's lock files.
+  const service = new ProjectService();
+  service.root = work;
+  const order: string[] = [];
+  let release!: () => void;
+  const held = service.exclusive(() => new Promise<void>(resolve => { release = resolve; })).then(() => order.push('sync'));
+  const fetched = service.branches(true).then(() => order.push('fetch'));
+  const next = service.exclusive(async () => { order.push('next'); });
+  await assert.rejects(next, /お待ちください/);
+  release();
+  await Promise.all([held, fetched]);
+  await service.exclusive(async () => { order.push('after fetch'); });
+  assert.deepEqual(order, ['sync', 'fetch', 'after fetch']);
+  const during = service.branches(true).then(() => order.push('second fetch'));
+  await service.exclusive(async () => { order.push('waited'); });
+  await during;
+  assert.deepEqual(order.slice(-2), ['second fetch', 'waited']);
+  // Both commits can share a second, so the date order is not compared.
+  assert.deepEqual((await branches(work, true)).map(({ name, current, remote, subject }) => ({ name, current, remote, subject })).sort((a, b) => b.name.localeCompare(a.name)), [
     { name: 'trial', current: false, remote: true, subject: 'try another opening' },
     { name: 'main', current: true, remote: false, subject: 'initial' },
   ]);

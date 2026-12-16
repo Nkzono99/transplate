@@ -6,7 +6,7 @@ import { gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { run } from './process';
 import { parse } from 'smol-toml';
-import type { Alignment, CommentRequest, FigureRequest, FigureAsset, Language, Project, PullMode, PullResult, SelectionRequest, SelectionResult } from '../src/shared/types';
+import type { Alignment, CommentRequest, FigureRequest, FigureAsset, GitBranch, Language, Project, PullMode, PullResult, SelectionRequest, SelectionResult } from '../src/shared/types';
 import { estimatedCounterpart } from '../src/shared/reading-sync';
 import { commentBlocks, hash, inside, isReviewLine, matchSelection, portable, readManuscript } from './manuscript';
 import * as repository from './git';
@@ -30,11 +30,17 @@ export class ProjectService {
   root = '';
   project?: Project;
   private busy = false;
+  /** The operation under `exclusive`, and the branch menu's fetch: each waits for the other, so Git never sees both at once. */
+  private running?: Promise<unknown>;
+  private fetching?: Promise<GitBranch[]>;
 
   async exclusive<T>(action: () => Promise<T>): Promise<T> {
     if (this.busy) throw new Error('実行中の処理が終わるまでお待ちください。');
     this.busy = true;
-    try { return await action(); } finally { this.busy = false; }
+    const fetching = this.fetching;
+    const run = (async () => { await fetching?.catch(() => undefined); return action(); })();
+    this.running = run.catch(() => undefined);
+    try { return await run; } finally { this.busy = false; }
   }
 
   async open(root: string) {
@@ -376,7 +382,12 @@ export class ProjectService {
 
   async commit(message: string, files: string[]) { const output = await repository.commit(this.root, message, files); return { project: await this.refresh(), output }; }
   async push() { const output = await repository.push(this.root); return { project: await this.refresh(), output }; }
-  branches(fetch?: boolean) { return repository.branches(this.root, fetch); }
+  /** A fetch asked for during Sync starts after it; one already under way is shared rather than run twice. */
+  branches(fetch = false) {
+    if (!fetch) return repository.branches(this.root);
+    const root = this.root, running = this.running;
+    return this.fetching ??= (async () => { await running; return repository.branches(root, true); })().finally(() => { this.fetching = undefined; });
+  }
   /** A branch whose manuscript cannot be read is left again, so the open project always matches the working tree. */
   async switchBranch(name: string) {
     const previous = (await repository.status(this.root)).branch;

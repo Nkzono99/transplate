@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronUp, MoreHorizontal, ListTree, Search, Repeat2, CircleCheck, CircleDashed, ChevronDown, ChevronRight, Circle, Code2, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronUp, MoreHorizontal, ListTree, Search, Repeat2, CircleCheck, CircleDashed, ChevronDown, ChevronRight, Circle, Code2, Download, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand, PullMode, GitBranch as BranchInfo } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
@@ -94,6 +94,8 @@ export function App() {
   const [branchList, setBranchList] = useState<{ branches: BranchInfo[]; checking: boolean; failed?: boolean }>({ branches: [], checking: false });
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [showUpdates, setShowUpdates] = useState(false);
+  /** The browser version's notice of a new version, closed until the next one. */
+  const [updateDismissed, setUpdateDismissed] = useState(false);
   const [commentAction, setCommentAction] = useState<{ request: SelectionRequest; x: number; y: number } | null>(null);
   const views = useRef<Map<string, ProjectView>>(null!);
   if (!views.current) views.current = restoredViews();
@@ -997,6 +999,12 @@ export function App() {
       <span className="handoff-summary"><strong>リモートの変更と競合したため、取り込みを中止して元に戻しました</strong><small>競合: {conflict.files.slice(0, 3).join('、')}{conflict.files.length > 3 ? ` ほか ${conflict.files.length - 3} 件` : ''}。リモートの原稿を優先し、手元で付けたコメントを同じ文の前に付け直せます。本文を手元でも書き換えていた場合は Git クライアントで解消してください。</small></span>
       <button className="button-dark" onClick={() => void reapply()}>コメントを付け直して取り込む</button>
       <button className="icon-button" title="閉じる" aria-label="競合の案内を閉じる" onClick={() => { syncing.current = false; setConflict(null); }}><X size={14} /></button>
+    </div>}
+    {web && updateState?.phase === 'downloaded' && !updateDismissed && <div className="handoff-bar pull-choice" role="status">
+      <Download size={14} aria-hidden="true" />
+      <span className="handoff-summary"><strong>新しいバージョン{updateState.availableVersion ? `（${updateState.availableVersion}）` : ''}があります</strong><small>再読み込みすると切り替わります。入力途中のコメントと未 Sync のコメントはこの端末に残ります。</small></span>
+      <button className="button-outline" disabled={!!busy} onClick={() => { rememberView(); void api!.installUpdate(); }}>再読み込み</button>
+      <button className="icon-button" title="閉じる" aria-label="更新の案内を閉じる" onClick={() => setUpdateDismissed(true)}><X size={14} /></button>
     </div>}
     {approximate.length > 0 && !busy && <div className="handoff-bar pull-choice" role="status">
       <MessageSquare size={14} aria-hidden="true" />

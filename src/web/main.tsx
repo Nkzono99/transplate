@@ -1,7 +1,7 @@
 import './shims/globals';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { webApi } from './api';
+import { updateReady, webApi } from './api';
 import 'katex/dist/katex.min.css';
 import '../theme.css';
 import '../style.css';
@@ -21,6 +21,24 @@ const { App } = await import('../App');
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
 
 // Offline: the service worker keeps the app itself; manuscripts are in IndexedDB.
-if ('serviceWorker' in navigator && import.meta.env.PROD) void navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator && import.meta.env.PROD) void watchForUpdates();
+
+/**
+ * The page is served from the cache, so a new version only takes over on the next load. A home-screen app is
+ * rarely loaded again, so look for one whenever it comes back to the front, and tell the reader once it is ready.
+ */
+async function watchForUpdates() {
+  const updated = !!navigator.serviceWorker.controller;
+  const registration = await navigator.serviceWorker.register('./sw.js').catch(() => undefined);
+  if (!registration) return;
+  // The first install also takes control of the page; that is not a new version.
+  if (updated) navigator.serviceWorker.addEventListener('controllerchange', async () => {
+    const script = await fetch('./sw.js', { cache: 'no-store' }).then(response => response.text(), () => '');
+    updateReady(/transplate-(\d+\.\d+\.\d+)-/.exec(script)?.[1]);
+  }, { once: true });
+  const check = () => { if (navigator.onLine) void registration.update().catch(() => {}); };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+  setInterval(check, 60 * 60 * 1000);
+}
 // Ask the browser not to evict saved manuscripts and unsynced comments under storage pressure.
 void navigator.storage?.persist?.().catch(() => false);

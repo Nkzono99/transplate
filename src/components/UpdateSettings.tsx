@@ -117,7 +117,8 @@ export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSele
     const hidden = new Set(['update-background', 'push-after-commit', 'sync-rebase']);
     items.splice(0, items.length, ...items.filter(item => !hidden.has(item.id)).map(item => item.id !== 'update-status' ? item : { ...item,
       control: <div className="update-status" role="status"><p className="update-version">Transplate <strong>{state?.version ?? '…'}</strong><span>iPad・ブラウザ版</span></p>
-        <p>新しい版は、電波のあるときにアプリを開き直すと読み込みます。原稿とコメントはこの端末に保存しています。</p></div> }));
+        <p>新しい版は、電波のあるときに裏で読み込み、画面上部でお知らせします。再読み込みすると切り替わります。原稿とコメントはこの端末に保存しています。</p>
+        {state?.phase === 'downloaded' && <div className="update-actions"><button className="button-green" disabled={busy} onClick={() => { prepare(); void api!.installUpdate(); }}><Check size={14} />再読み込みして更新{state.availableVersion ? `（${state.availableVersion}）` : ''}</button></div>}</div> }));
   }
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shown = useMemo(() => words.length ? items.filter(item => {

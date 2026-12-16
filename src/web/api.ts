@@ -10,7 +10,13 @@ import { diffPatch } from 'node-diff3';
 const service = new ProjectService();
 const lastKey = 'transplate.webProject';
 const version = import.meta.env.VITE_APP_VERSION ?? '';
-const update: UpdateState = { version, background: false, phase: 'unsupported' };
+let update: UpdateState = { version, background: false, phase: 'unsupported' };
+const updateListeners = new Set<(state: UpdateState) => void>();
+/** The service worker has cached a new version; it is used once the page loads again. */
+export function updateReady(availableVersion?: string) {
+  update = { ...update, phase: 'downloaded', availableVersion };
+  for (const listener of updateListeners) listener(update);
+}
 const noop = () => () => {};
 
 async function activate(root: string): Promise<Project> {
@@ -44,8 +50,8 @@ export const webApi: DesktopAPI = {
   updateBackground: async () => update,
   checkUpdate: async () => {},
   downloadUpdate: async () => {},
-  installUpdate: async () => {},
-  onUpdate: noop,
+  installUpdate: async () => { location.reload(); },
+  onUpdate: listener => { updateListeners.add(listener); return () => { updateListeners.delete(listener); }; },
   onUpdateSettings: noop,
   closeCommentWindow: async () => {},
   focusReviewWindow: async () => {},
