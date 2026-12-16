@@ -7,18 +7,21 @@ export class GitHubError extends Error {
   constructor(message: string, public status: number) { super(message); }
 }
 
-/** Tests point this at a fake GitHub on the app's own origin (CSP allows nothing else). */
-const api = () => localStorage.getItem('transplate.githubApi')?.startsWith('/') ? localStorage.getItem('transplate.githubApi')! : 'https://api.github.com';
-async function request(path: string, init: RequestInit & { raw?: boolean } = {}): Promise<Response> {
-  if (!token()) throw new GitHubError('GitHub のトークンを設定してください。', 401);
+/** Tests point this at a fake GitHub on the app's own origin; only a local preview honours it. */
+const fakeApi = '/__github';
+const api = () => ['127.0.0.1', 'localhost'].includes(location.hostname) && localStorage.getItem('transplate.githubApi') === fakeApi ? fakeApi : 'https://api.github.com';
+type RequestOptions = RequestInit & { raw?: boolean; token?: string };
+async function request(path: string, { raw, token: given, ...init }: RequestOptions = {}): Promise<Response> {
+  const auth = given ?? token();
+  if (!auth) throw new GitHubError('GitHub のトークンを設定してください。', 401);
   let response: Response;
   try {
     response = await fetch(`${api()}${path}`, {
       ...init,
       cache: 'no-store',
       headers: {
-        Accept: init.raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
-        Authorization: `Bearer ${token()}`,
+        Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
+        Authorization: `Bearer ${auth}`,
         'X-GitHub-Api-Version': '2022-11-28',
         ...(init.body ? { 'Content-Type': 'application/json' } : {}),
       },
@@ -33,10 +36,11 @@ async function request(path: string, init: RequestInit & { raw?: boolean } = {})
   }
   return response;
 }
-const json = async <T,>(path: string, init?: RequestInit) => (await request(path, init)).json() as Promise<T>;
+const json = async <T,>(path: string, init?: RequestOptions) => (await request(path, init)).json() as Promise<T>;
 const repoPath = (owner: string, repo: string) => `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
-export async function account() { return (await json<{ login: string }>('/user')).login; }
+/** The account the token belongs to; a token to check can be given before it is stored. */
+export async function account(given?: string) { return (await json<{ login: string }>('/user', { token: given })).login; }
 export async function repositories() {
   const result: { full_name: string; private: boolean; visibility?: string }[] = [];
   for (let page = 1; page <= 5; page++) {

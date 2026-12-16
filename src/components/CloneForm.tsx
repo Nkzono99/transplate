@@ -51,6 +51,10 @@ export function CloneForm({ api, busy, url, onURLChange, onClone }: {
     <p className="small muted">github.com → Settings → Developer settings → Personal access tokens → Fine-grained tokens で作成できます。</p>
     <button className="button-dark full" type="submit" disabled={!token.trim() || busy}><KeyRound size={15} />保存して一覧を読み込む</button>
     {editingToken && <button type="button" className="quiet" onClick={() => setEditingToken(false)}>やめる</button>}
+    {editingToken && <button type="button" className="quiet" disabled={busy} onClick={async () => {
+      if (!confirm('この端末に保存した GitHub のトークンを削除しますか？')) return;
+      await api.githubToken!(''); setToken(''); setTokenError(''); setEditingToken(false); setResult(null); setAttempt(value => value + 1);
+    }}>トークンをこの端末から削除</button>}
   </form>;
 
   return <form className="clone-form" onSubmit={event => {

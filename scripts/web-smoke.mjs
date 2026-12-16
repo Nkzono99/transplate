@@ -91,6 +91,11 @@ try {
   await page.goto('http://127.0.0.1:4174/');
   // Open: token, repository list, download.
   await page.getByRole('button', { name: 'GitHub のリポジトリを開く' }).tap();
+  // A token GitHub refuses is not kept on the device.
+  await page.getByLabel('アクセストークン').fill('github_pat_wrong');
+  await page.getByRole('button', { name: '保存して一覧を読み込む' }).tap();
+  await page.getByRole('alert').filter({ hasText: 'トークンが無効' }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('transplate.githubToken')), null);
   await page.getByLabel('アクセストークン').fill('github_pat_test');
   await page.getByRole('button', { name: '保存して一覧を読み込む' }).tap();
   await page.getByLabel('リポジトリ一覧', { exact: true }).selectOption('owner/paper');

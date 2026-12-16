@@ -30,6 +30,6 @@ Git との同期には Git と認証設定、新しい PDF の作成には原稿
 
 ## iPad・iPhone
 
-iPad・iPhone の Safari で https://nkzono99.github.io/transplate/ を開き、**ホーム画面に追加**すると、GitHub のリポジトリの原稿を読んで添削できます。タップとツールバーだけで反転・既読・フラグ・コメントができ、電波のない場所でも読んだりコメントを書いたりできます。iPhone では縦向きの 1 列の画面になり、対訳と操作ボタンは下から出るシートにまとまります。詳しくは[ガイド](docs/guide.md#ipad-で使う)を参照してください。
+iPad・iPhone の Safari で https://transplate.j-nakazono.com/ を開き、**ホーム画面に追加**すると、GitHub のリポジトリの原稿を読んで添削できます。タップとツールバーだけで反転・既読・フラグ・コメントができ、電波のない場所でも読んだりコメントを書いたりできます。iPhone では縦向きの 1 列の画面になり、対訳と操作ボタンは下から出るシートにまとまります。詳しくは[ガイド](docs/guide.md#ipad-で使う)を参照してください。
 
 [詳しい使い方・原稿の設定](docs/guide.md) · [開発・リリース](docs/development.md) · [Apache License 2.0](LICENSE)

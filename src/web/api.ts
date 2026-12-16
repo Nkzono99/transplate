@@ -34,9 +34,11 @@ const decode = (data?: Uint8Array) => data ? new TextDecoder().decode(data) : ''
 
 export const webApi: DesktopAPI = {
   platform: 'web',
+  // A token is stored only after GitHub accepts it; an empty one removes it from this device.
   async githubToken(value) {
-    github.setToken(value);
-    if (value) await github.account();
+    const given = value.trim();
+    if (given) await github.account(given);
+    github.setToken(given);
   },
   updates: async () => update,
   updateBackground: async () => update,
