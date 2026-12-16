@@ -57,7 +57,10 @@ export function mergeFile(base: Uint8Array | undefined, local: Uint8Array, remot
  */
 async function integrate(copy: WorkingCopy, reapply = false) {
   const { owner, repo, branch, root } = copy.meta;
-  const remote = await github.head(owner, repo, branch);
+  const remote = await github.head(owner, repo, branch).catch(async error => {
+    if (error instanceof github.GitHubError && error.status === 404 && !(await github.branches(owner, repo)).includes(branch)) throw new Error(`開いているブランチ ${branch} は GitHub で削除されています。左上のメニューから別のブランチに切り替えてください。`);
+    throw error;
+  });
   if (remote === copy.meta.commit) {
     copy.meta = { ...copy.meta, remoteHead: remote, fetchedAt: Date.now() };
     await saveFiles(root, [], copy.meta);
@@ -161,7 +164,8 @@ export async function git(): Promise<string> { throw new Error('ブラウザ版�
 export async function branches(root: string, fetch = false): Promise<GitBranch[]> {
   const { owner, repo, branch } = workingCopy(root).meta;
   const names = fetch ? await github.branches(owner, repo) : [branch];
-  return names.map(name => ({ name, current: name === branch, remote: false }));
+  // The branch open here may have been deleted on GitHub; it stays listed so the reader can see where they are.
+  return [...names.map(name => ({ name, current: name === branch, remote: false })), ...(names.includes(branch) ? [] : [{ name: branch, current: true, remote: false, gone: true }])];
 }
 
 /** Downloads the other branch's files in place of this one's; as on the desktop, uncommitted edits must be synced first. */

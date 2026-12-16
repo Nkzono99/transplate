@@ -64,12 +64,15 @@ self.addEventListener('activate', event => { event.waitUntil(caches.keys().then(
 }).then(() => self.clients.claim())); });
 const OWN = new Set(FILES.map(file => new URL(file, self.registration.scope).href));
 const BUILT = ['assets/', 'pdf-assets/'].map(folder => new URL(folder, self.registration.scope).href);
+// This version's cache first: caches.match alone searches the oldest cache first, and served the previous
+// version's page after every update. The previous cache only answers for chunks a page opened before the update asks for.
+const match = request => caches.open(CACHE).then(cache => cache.match(request, { ignoreSearch: true })).then(hit => hit || caches.match(request, { ignoreSearch: true }));
 // Only the app's own files are served from the cache; everything else goes to the network as usual.
 self.addEventListener('fetch', event => {
   const request = event.request, url = new URL(request.url);
   url.search = '';
   if (request.method !== 'GET' || !(request.mode === 'navigate' || OWN.has(url.href) || BUILT.some(folder => url.href.startsWith(folder)))) return;
-  event.respondWith(caches.match(request, { ignoreSearch: true }).then(hit => hit || fetch(request).catch(() => caches.match('./'))));
+  event.respondWith(match(request).then(hit => hit || fetch(request).catch(() => match('./'))));
 });
 ` });
     },

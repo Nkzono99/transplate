@@ -82,14 +82,16 @@ async function github(request, response) {
   return reply({ message: `Not handled: ${request.method} ${url.pathname}` }, 404);
 }
 
-/** Set to a version to publish a new service worker, as a deploy does. */
+/** Set to a version to publish a new service worker and a page that names it, as a deploy does. */
 let deployed = '';
-async function serviceWorker(request, response, next) {
-  if (!deployed || new URL(request.url, 'http://localhost').pathname !== '/') return next();
-  response.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' });
-  response.end((await readFile('dist-web/sw.js', 'utf8')).replace(/transplate-[\d.]+-/, `transplate-${deployed}-`));
+async function deploy(request, response, next) {
+  const pathname = new URL(request.url, 'http://localhost').pathname;
+  if (!deployed || !['/', '/index.html', '/sw.js'].includes(pathname)) return next();
+  const worker = pathname === '/sw.js', file = await readFile(`dist-web/${worker ? 'sw.js' : 'index.html'}`, 'utf8');
+  response.writeHead(200, { 'Content-Type': worker ? 'text/javascript' : 'text/html', 'Cache-Control': 'no-store' });
+  response.end(worker ? file.replace(/transplate-[\d.]+-/, `transplate-${deployed}-`) : file.replace('<head>', `<head><meta name="deployed" content="${deployed}">`));
 }
-const server = await preview({ configFile: 'vite.web.config.ts', preview: { port: 4174, strictPort: true }, plugins: [{ name: 'fake-github', configurePreviewServer(server) { server.middlewares.use('/__github', (request, response) => void github(request, response)); server.middlewares.use('/sw.js', (request, response, next) => void serviceWorker(request, response, next)); } }] });
+const server = await preview({ configFile: 'vite.web.config.ts', preview: { port: 4174, strictPort: true }, plugins: [{ name: 'fake-github', configurePreviewServer(server) { server.middlewares.use('/__github', (request, response) => void github(request, response)); server.middlewares.use((request, response, next) => void deploy(request, response, next)); } }] });
 const browser = await webkit.launch();
 const context = await browser.newContext({ ...devices['iPad Pro 11 landscape'] });
 // iPadOS Safari lacks Map.prototype.getOrInsertComputed, which the modern PDF.js build needs; this WebKit has it.
@@ -238,6 +240,8 @@ try {
   await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: '再読み込み', exact: true }).tap()]);
   await page.locator('[data-paragraph]').first().waitFor();
   assert.equal(await page.getByText('新しいバージョン（9.9.9）があります').count(), 0);
+  // The new page, not the previous version's still kept in its own cache.
+  assert.equal(await page.evaluate(() => document.querySelector('meta[name="deployed"]')?.content), '9.9.9');
   assert.deepEqual(errors, []);
   console.log('Web smoke passed: GitHub open, touch review, offline comments, Sync, branch switching and update notice on iPad and iPhone. Screenshots: artifacts/web-ipad.png, artifacts/web-ipad-portrait.png, artifacts/web-iphone.png, artifacts/web-iphone-full.png');
 } catch (error) {

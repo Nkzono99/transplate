@@ -86,17 +86,30 @@ export async function push(root: string) {
   }
 }
 
-/** Local branches and those only on origin, most recently committed first. */
+/**
+ * Local branches and those only on origin, most recently committed first. A fetch also removes the local copies of
+ * branches deleted on origin, when they hold nothing that was not pushed; the others stay, marked `gone`.
+ */
 export async function branches(root: string, fetch = false): Promise<GitBranch[]> {
-  if (fetch && (await git(root, ['remote'])).split('\n').includes('origin')) await git(root, ['fetch', '--prune', 'origin']);
-  const output = await git(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%00%(HEAD)%00%(committerdate:unix)%00%(contents:subject)', 'refs/heads', 'refs/remotes/origin']);
+  if (fetch && (await git(root, ['remote'])).split('\n').includes('origin')) {
+    const before = new Map((await git(root, ['for-each-ref', '--format=%(refname)%00%(objectname)', 'refs/remotes/origin'])).split('\n').filter(Boolean).map(line => line.split('\0') as [string, string]));
+    await git(root, ['fetch', '--prune', 'origin']);
+    for (const line of (await git(root, ['for-each-ref', '--format=%(refname)%00%(HEAD)%00%(upstream)%00%(upstream:track,nobracket)', 'refs/heads'])).split('\n')) {
+      const [ref, head, upstream, track] = line.split('\0');
+      const last = before.get(upstream);
+      if (track !== 'gone' || head === '*' || !last) continue;
+      // Its tip was on origin, so deleting it loses nothing the remote did not have.
+      if (await git(root, ['merge-base', '--is-ancestor', ref, last]).then(() => true, () => false)) await git(root, ['branch', '-D', ref.slice(11)]);
+    }
+  }
+  const output = await git(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%00%(HEAD)%00%(committerdate:unix)%00%(upstream:track,nobracket)%00%(contents:subject)', 'refs/heads', 'refs/remotes/origin']);
   const all: GitBranch[] = [];
   for (const line of output.split('\n')) {
-    const [ref, head, date, subject] = line.split('\0');
+    const [ref, head, date, track, subject] = line.split('\0');
     if (subject === undefined) continue;
     const remote = ref.startsWith('refs/remotes/origin/');
     if (ref === 'refs/remotes/origin/HEAD' || (!remote && !ref.startsWith('refs/heads/'))) continue;
-    all.push({ name: ref.slice(remote ? 20 : 11), current: head === '*', remote, subject, date: Number(date) * 1000 });
+    all.push({ name: ref.slice(remote ? 20 : 11), current: head === '*', remote, ...(track === 'gone' ? { gone: true } : {}), subject, date: Number(date) * 1000 });
   }
   const local = new Set(all.filter(branch => !branch.remote).map(branch => branch.name));
   return all.filter(branch => !branch.remote || !local.has(branch.name));

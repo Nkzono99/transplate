@@ -165,4 +165,14 @@ test('a branch pushed from elsewhere is listed after a fetch and switched to, bu
   assert.equal((await status(work)).upstream, 'origin/trial');
   await switchBranch(work, 'main');
   assert.equal((await readFile(path.join(work, 'paper.tex'), 'utf8')).trim(), 'main draft');
+
+  // Deleted on the remote: the copy holding only pushed commits goes away; one with unpushed work stays, marked.
+  await git(work, ['switch', '-c', 'unpushed']);
+  await git(work, ['push', '-u', 'origin', 'unpushed']);
+  await git(work, ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'not pushed']);
+  await git(work, ['switch', 'main']);
+  await git(second, ['push', 'origin', '--delete', 'trial', 'unpushed']);
+  const listed = await branches(work, true);
+  assert.deepEqual(listed.map(({ name, gone }) => ({ name, gone })).sort((a, b) => a.name.localeCompare(b.name)), [{ name: 'main', gone: undefined }, { name: 'unpushed', gone: true }]);
+  assert.equal((await git(work, ['branch', '--list', 'trial'])).trim(), '');
 });

@@ -49,8 +49,8 @@ export interface GitStatus {
   behind: number;
   files: GitFile[];
 }
-/** `remote`: only on origin; switching to it creates a local branch that tracks it. */
-export interface GitBranch { name: string; current: boolean; remote: boolean; subject?: string; date?: number }
+/** `remote`: only on origin; switching to it creates a local branch that tracks it. `gone`: deleted on origin. */
+export interface GitBranch { name: string; current: boolean; remote: boolean; gone?: boolean; subject?: string; date?: number }
 export interface Alignment { source: string; target: string; sourceHash: string; targetHash: string }
 export interface Project {
   root: string;
