@@ -33,7 +33,11 @@ export class UpdateController {
   }
   snapshot(): UpdateState { return { ...this.state }; }
   private change(next: Partial<UpdateState>) { this.state = { ...this.state, ...next }; this.options.changed(this.snapshot()); }
-  private fail(error: unknown) { this.change({ phase: 'error', message: error instanceof Error ? error.message : String(error) }); }
+  private fail(error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    const offline = /net::ERR_(?:NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|NETWORK_CHANGED|NETWORK_IO_SUSPENDED|ADDRESS_UNREACHABLE|TIMED_OUT|CONNECTION_\w+|PROXY_CONNECTION_FAILED)/.exec(message);
+    this.change({ phase: 'error', message: offline ? `GitHub に接続できませんでした。ネットワークにつながってから、もう一度「更新を確認」してください（${offline[0]}）。` : message });
+  }
   async setBackground(background: boolean) {
     if (typeof background !== 'boolean') throw new Error('Invalid update preference');
     await this.options.save(background);

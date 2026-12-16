@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, protocol, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { readFile, writeFile, stat, rename } from 'node:fs/promises';
@@ -74,9 +74,19 @@ if (primaryInstance) app.whenReady().then(async () => {
     save: async enabled => { await writeFile(`${preferences}.tmp`, JSON.stringify({ background: enabled })); await rename(`${preferences}.tmp`, preferences); },
     changed: state => { if (window && !window.isDestroyed()) window.webContents.send('update:changed', state); },
   });
-  const checkTimer = setInterval(() => { if (updates.snapshot().background) void updates.check(); }, 6 * 60 * 60 * 1000);
-  checkTimer.unref();
-  if (background && supported) { const timer = setTimeout(() => { if (updates.snapshot().background) void updates.check(); }, 20_000); timer.unref(); }
+  // Background checks: shortly after start, then every 6 hours. A PC waking from sleep has no network yet,
+  // so the overdue check waits a minute after resume instead of failing at once.
+  let checkTimer: NodeJS.Timeout | undefined;
+  const scheduleCheck = (delay: number) => {
+    clearTimeout(checkTimer);
+    checkTimer = setTimeout(() => { if (updates.snapshot().background) void updates.check(); scheduleCheck(6 * 60 * 60 * 1000); }, delay);
+    checkTimer.unref();
+  };
+  if (supported) {
+    scheduleCheck(20_000);
+    powerMonitor.on('suspend', () => clearTimeout(checkTimer));
+    powerMonitor.on('resume', () => scheduleCheck(60_000));
+  }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'ファイル', submenu: [{ role: 'quit' }] },
     { label: '編集', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },

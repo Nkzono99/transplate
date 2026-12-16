@@ -44,6 +44,12 @@ test('download errors are recoverable and never install an incomplete file', asy
   transport.downloadUpdate = Transport.prototype.downloadUpdate;
   await controller.download(); assert.equal(controller.snapshot().phase, 'downloaded');
 });
+test('a network failure says to retry once connected, keeping the code', async () => {
+  const { transport, controller } = fixture();
+  transport.checkForUpdates = async () => { throw new Error('net::ERR_NAME_NOT_RESOLVED'); };
+  await controller.check();
+  assert.match(controller.snapshot().message!, /GitHub に接続できませんでした.*net::ERR_NAME_NOT_RESOLVED/);
+});
 test('development/folder builds never contact the feed or invoke an installer', async () => {
   const { transport, controller } = fixture(true, false);
   await controller.check(); await controller.download(); controller.install(); controller.applyOnQuit();
