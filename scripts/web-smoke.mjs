@@ -164,12 +164,42 @@ try {
   assert.equal(await page.locator('.app').evaluate(node => getComputedStyle(node).position), 'fixed');
   assert.equal(await page.locator('.app-header').evaluate(node => Math.round(node.getBoundingClientRect().top)), 0);
   assert.equal(await page.locator('.app-header').evaluate(node => getComputedStyle(node).touchAction), 'none');
-  // Find bar input stays >= 16px (preventing iPadOS auto-zoom) and searches without stalling.
+  // Apple Pencil taps on header buttons emit sub-pixel touchmove jitter and must still switch JA/EN without losing click.
+  const enBtn = page.getByRole('button', { name: 'EN English' }), jaBtn = page.getByRole('button', { name: 'JA 日本語' });
+  const touchMoveBlocked = await enBtn.evaluate(node => {
+    const r = node.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const makeEvent = (type, points) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const list = points.map(([cx, cy]) => ({ identifier: 11, target: node, clientX: cx, clientY: cy }));
+      Object.defineProperty(event, 'touches', { value: list });
+      Object.defineProperty(event, 'changedTouches', { value: list });
+      return event;
+    };
+    node.dispatchEvent(makeEvent('touchstart', [[x, y]]));
+    const jitterEvent = makeEvent('touchmove', [[x + 1, y + 1]]);
+    node.dispatchEvent(jitterEvent);
+    const dragEvent = makeEvent('touchmove', [[x, y + 20]]);
+    node.dispatchEvent(dragEvent);
+    node.dispatchEvent(makeEvent('touchend', [[x, y + 20]]));
+    return { jitter: jitterEvent.defaultPrevented, drag: dragEvent.defaultPrevented };
+  });
+  assert.deepEqual(touchMoveBlocked, { jitter: false, drag: true });
+  const enBox = await enBtn.boundingBox(), penAt = { pointerType: 'pen', isPrimary: true, pointerId: 12, clientX: enBox.x + enBox.width / 2, clientY: enBox.y + enBox.height / 2 };
+  await enBtn.dispatchEvent('pointerdown', penAt);
+  await enBtn.dispatchEvent('pointerup', penAt);
+  await enBtn.and(page.locator('[aria-pressed="true"]')).waitFor();
+  const jaBox = await jaBtn.boundingBox(), jaPen = { pointerType: 'pen', isPrimary: true, pointerId: 13, clientX: jaBox.x + jaBox.width / 2, clientY: jaBox.y + jaBox.height / 2 };
+  await jaBtn.dispatchEvent('pointerdown', jaPen);
+  await jaBtn.dispatchEvent('pointerup', jaPen);
+  await jaBtn.and(page.locator('[aria-pressed="true"]')).waitFor();
+  // Find bar input stays >= 16px (preventing iPadOS auto-zoom), searches without stalling, and stays editable mid-search.
   await page.getByRole('button', { name: '原稿内を検索' }).tap();
   const findInput = page.getByLabel('検索する文字');
   await findInput.waitFor();
   assert.ok(await findInput.evaluate(node => parseFloat(getComputedStyle(node).fontSize) >= 16));
   await findInput.fill('境界');
+  await page.locator('.find-count').filter({ hasText: /^1\/\d+$/ }).waitFor();
+  await findInput.fill('粒子');
   await page.locator('.find-count').filter({ hasText: /^1\/\d+$/ }).waitFor();
   await page.getByRole('button', { name: '検索を閉じる' }).tap();
   await page.locator('.document-scroll').evaluate(node => { node.scrollTop = 0; });

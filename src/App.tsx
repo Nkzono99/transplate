@@ -336,11 +336,61 @@ export function App() {
     const onFocusOut = () => { clearTimeout(blurTimer); blurTimer = window.setTimeout(syncHeader, 120); };
     const header = headerRef.current;
     // Block touch-dragging the header bar itself (except inside the scrollable project menu) so Safari never drags it off-screen.
+    // Only preventDefault once the touch actually drags (>8px) or multi-touches: Apple Pencil emits micro-touchmove jitter even on
+    // a stationary tap, and preventing default on that first touchmove makes iPadOS Safari cancel the synthetic click event.
+    let dragStart: { id: number; x: number; y: number } | undefined;
+    let penTap: { id: number; button: HTMLButtonElement; x: number; y: number } | undefined;
+    let penClick: { button: HTMLButtonElement; timer: number } | undefined;
+    const onHeaderTouchStart = (event: TouchEvent) => {
+      if ((event.target as Element | null)?.closest('.project-menu')) { dragStart = undefined; return; }
+      const t = event.changedTouches[0];
+      if (t) dragStart = { id: t.identifier, x: t.clientX, y: t.clientY };
+    };
     const blockHeaderDrag = (event: TouchEvent) => {
       if ((event.target as Element | null)?.closest('.project-menu')) return;
-      event.preventDefault();
+      if (event.touches.length > 1) { event.preventDefault(); return; }
+      if (!dragStart) return;
+      const t = Array.from(event.touches).find(item => item.identifier === dragStart!.id);
+      if (t && Math.hypot(t.clientX - dragStart.x, t.clientY - dragStart.y) > 8) event.preventDefault();
     };
+    const clearHeaderTouch = () => { dragStart = undefined; };
+    // Safety net for iPadOS Safari: when touch-action:none is active on the header, Apple Pencil taps can occasionally skip the
+    // synthetic click. If no native click follows a stationary pen pointerup, trigger the button once.
+    const onHeaderPointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== 'pen' || !event.isPrimary) return;
+      if (penClick) { clearTimeout(penClick.timer); penClick = undefined; }
+      const button = (event.target as Element | null)?.closest<HTMLButtonElement>('button:not(:disabled)');
+      if (!button || button.closest('.project-menu')) { penTap = undefined; return; }
+      penTap = { id: event.pointerId, button, x: event.clientX, y: event.clientY };
+    };
+    const onHeaderPointerUp = (event: PointerEvent) => {
+      if (!penTap || penTap.id !== event.pointerId) return;
+      const tap = penTap; penTap = undefined;
+      if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 14) return;
+      if (!tap.button.contains(event.target as Node) && (event.target as Element | null)?.closest('button') !== tap.button) return;
+      const button = tap.button;
+      const timer = window.setTimeout(() => {
+        if (penClick?.timer === timer) penClick = undefined;
+        if (button.isConnected && !button.disabled) button.click();
+      }, 40);
+      penClick = { button, timer };
+    };
+    const onHeaderPointerCancel = (event: PointerEvent) => {
+      if (penTap?.id === event.pointerId) penTap = undefined;
+    };
+    const onHeaderClickCapture = (event: MouseEvent) => {
+      if (penClick && (penClick.button === event.target || penClick.button.contains(event.target as Node))) {
+        clearTimeout(penClick.timer); penClick = undefined;
+      }
+    };
+    header?.addEventListener('touchstart', onHeaderTouchStart, { passive: true });
     header?.addEventListener('touchmove', blockHeaderDrag, { passive: false });
+    header?.addEventListener('touchend', clearHeaderTouch, { passive: true });
+    header?.addEventListener('touchcancel', clearHeaderTouch, { passive: true });
+    header?.addEventListener('pointerdown', onHeaderPointerDown);
+    header?.addEventListener('pointerup', onHeaderPointerUp);
+    header?.addEventListener('pointercancel', onHeaderPointerCancel);
+    header?.addEventListener('click', onHeaderClickCapture, true);
     vv?.addEventListener('resize', syncHeader);
     vv?.addEventListener('scroll', syncHeader);
     window.addEventListener('scroll', syncHeader, { passive: true });
@@ -348,8 +398,16 @@ export function App() {
     document.addEventListener('focusout', onFocusOut);
     return () => {
       clearTimeout(blurTimer);
+      if (penClick) clearTimeout(penClick.timer);
       document.documentElement.classList.remove('touch-locked');
+      header?.removeEventListener('touchstart', onHeaderTouchStart);
       header?.removeEventListener('touchmove', blockHeaderDrag);
+      header?.removeEventListener('touchend', clearHeaderTouch);
+      header?.removeEventListener('touchcancel', clearHeaderTouch);
+      header?.removeEventListener('pointerdown', onHeaderPointerDown);
+      header?.removeEventListener('pointerup', onHeaderPointerUp);
+      header?.removeEventListener('pointercancel', onHeaderPointerCancel);
+      header?.removeEventListener('click', onHeaderClickCapture, true);
       vv?.removeEventListener('resize', syncHeader);
       vv?.removeEventListener('scroll', syncHeader);
       window.removeEventListener('scroll', syncHeader);
