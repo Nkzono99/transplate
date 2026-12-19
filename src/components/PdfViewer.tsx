@@ -78,10 +78,14 @@ const Page = memo(function Page({ document, number, scale, initialSize, language
     const dragging = !!selection?.rangeCount && !selection.isCollapsed;
     if (dragging && !modifier && !right) {
       const range = selection!.getRangeAt(0);
-      if (!layer.current?.contains(range.startContainer) || !layer.current.contains(range.endContainer)) return;
-      const rect = range.getBoundingClientRect();
-      onComment({ language, quote: selection!.toString(), page: number }, { x: rect.left, y: rect.bottom });
-      return;
+      const stack = host.current?.closest('.pdf-stack');
+      if (layer.current?.contains(range.startContainer) && layer.current.contains(range.endContainer)) {
+        const rect = range.getBoundingClientRect();
+        onComment({ language, quote: selection!.toString(), page: number }, { x: rect.left, y: rect.bottom });
+        return;
+      }
+      if (stack?.contains(range.startContainer) && stack.contains(range.endContainer)) return;
+      selection!.removeAllRanges();
     }
     const flipping = mouseFlips(mouseMode, right, modifier);
     const picked = pickPdfSentence(layer.current!, host.current!, event.clientX, event.clientY, scale);

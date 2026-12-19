@@ -39,6 +39,15 @@ const subscribePhone = (listener: () => void) => { phoneQuery.addEventListener('
 /** peek: the translation and actions; full: everything about the sentence; compose: the comment input above the keyboard. */
 type Sheet = 'peek' | 'full' | 'compose';
 const names = { ja: '日本語', en: 'English' };
+function editingText() {
+  return !!document.activeElement?.matches('input,textarea,select,[contenteditable="true"]');
+}
+function blockedTouchSelection(node: Node | null, longPress: boolean, currentMode: 'pdf' | 'reader' | 'tex') {
+  const element = node?.nodeType === Node.ELEMENT_NODE ? node as Element : node?.parentElement;
+  if (!element || element.closest('input,textarea,select,[contenteditable="true"]')) return false;
+  if (element.closest('button,.touch-toolbar,.app-header,.sidebar,.document-footer,.review-tabs,.review-panel-footer,.handoff-bar,.sheet-top,.paper-eyebrow,.paper-end,.workspace.review-closed>.review-panel')) return true;
+  return longPress && currentMode !== 'tex' && !!element.closest('.manuscript-prose');
+}
 const noHeadings: ManuscriptHeading[] = [];
 const noPositions: number[] = [];
 type Handoff = { root: string; language: Language; section: string };
@@ -429,7 +438,12 @@ export function App() {
     shifted.current = false;
     if ((event.target as Element).closest('button,.embedded-figure')) return false;
     const picked = window.getSelection();
-    const dragging = !!picked?.rangeCount && !picked.isCollapsed && (!right || selectionContainsPoint(picked, event.clientX, event.clientY));
+    const hasSelection = !!picked?.rangeCount && !picked.isCollapsed;
+    const inPaper = hasSelection && event.currentTarget.contains(picked!.anchorNode) && event.currentTarget.contains(picked!.focusNode);
+    // Discard stale selections outside the manuscript (or accidental selections while long-press flip is on)
+    // so tapping a sentence never stalls waiting on an unrecoverable selection.
+    if (hasSelection && (!inPaper || (touch && longPressFlip && mode !== 'tex'))) picked!.removeAllRanges();
+    const dragging = inPaper && !(touch && longPressFlip && mode !== 'tex') && (!right || selectionContainsPoint(picked, event.clientX, event.clientY));
     const request = dragging ? rangeRequest(picked!) : sentenceRequest(event.target as Element);
     if (!request) return false;
     if (dragging && !modifier && !right) {
@@ -467,6 +481,28 @@ export function App() {
     document.addEventListener('selectionchange', settle);
     return () => { clearTimeout(timer); document.removeEventListener('selectionchange', settle); };
   }, [longPressFlip, language, offerComment]);
+  // Keep Safari on touch screens from jumping its selection onto controls (such as the bottom toolbar),
+  // which can otherwise trap taps and leave the reader unable to dismiss the selection.
+  useEffect(() => {
+    if (!touch) return;
+    const guardStart = (event: Event) => {
+      if (!editingText() && blockedTouchSelection(event.target as Node | null, longPressFlip, mode)) event.preventDefault();
+    };
+    const guardChange = () => {
+      if (editingText()) return;
+      const picked = window.getSelection();
+      if (!picked?.rangeCount || picked.isCollapsed) return;
+      if (blockedTouchSelection(picked.anchorNode, longPressFlip, mode) || blockedTouchSelection(picked.focusNode, longPressFlip, mode)) {
+        picked.removeAllRanges();
+      }
+    };
+    document.addEventListener('selectstart', guardStart);
+    document.addEventListener('selectionchange', guardChange);
+    return () => {
+      document.removeEventListener('selectstart', guardStart);
+      document.removeEventListener('selectionchange', guardChange);
+    };
+  }, [longPressFlip, mode]);
   /** The sentence under a finger, as a click on it would select it. */
   function sentenceRequest(target: Element): SelectionRequest | undefined {
     if (target.closest('button,.embedded-figure')) return;
@@ -479,14 +515,21 @@ export function App() {
   // (as the toolbar's buttons do). Pointer events are used because Safari may keep the second tap's click to itself.
   function onTouchDown(event: React.PointerEvent<HTMLElement>) {
     if (event.pointerType === 'mouse' || !event.isPrimary) return;
+    tapHandled.current = -Infinity;
     if (press.current) clearTimeout(press.current.timer);
+    if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.touch-toolbar')) document.activeElement.blur();
+    const picked = window.getSelection();
+    if (!editingText() && picked?.rangeCount && !picked.isCollapsed) {
+      const inPaper = event.currentTarget.contains(picked.anchorNode) && event.currentTarget.contains(picked.focusNode);
+      if (!inPaper || (longPressFlip && mode !== 'tex')) picked.removeAllRanges();
+    }
     const target = event.target as Element;
     const current = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: 0, fired: false };
     current.timer = window.setTimeout(() => {
-      const picked = window.getSelection();
-      const request = longPressFlip && mode !== 'tex' && !(picked && !picked.isCollapsed) ? sentenceRequest(target) : undefined;
+      const request = longPressFlip && mode !== 'tex' ? sentenceRequest(target) : undefined;
       if (!request) return;
       current.fired = true; tapHandled.current = performance.now(); lastTap.current = undefined;
+      window.getSelection()?.removeAllRanges();
       void choose({ ...request, interaction: 'flip' });
       requestAnimationFrame(() => window.getSelection()?.removeAllRanges());
     }, 450);
@@ -614,6 +657,7 @@ export function App() {
   }
 
   function toggleSelectedFlag() {
+    window.getSelection()?.removeAllRanges();
     if (!selection) return;
     const flagged = reviewMarks.toggleFlag(selection);
     if (flagged) markSentenceRead(selection);
@@ -623,6 +667,7 @@ export function App() {
   }
   /** Read and move on, as Space does; a read sentence goes back to unread, as Shift+Space does. */
   function toggleSelectedRead() {
+    window.getSelection()?.removeAllRanges();
     if (!selection) return;
     if (reading.isRead(selection)) { const paragraphId = reading.markUnread(selection); if (paragraphId) cancelParagraphPulse(paragraphId); }
     else if (markSentenceRead(selection)) void navigateSentence(1);
@@ -912,7 +957,7 @@ export function App() {
     });
     if (result && resume) await sync();
   }
-  const actionBar = <div className="touch-toolbar" role="toolbar" aria-label="選択した文の操作">
+  const actionBar = <div className="touch-toolbar" role="toolbar" aria-label="選択した文の操作" onContextMenu={event => event.preventDefault()}>
             <button aria-label="前の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(-1)}><ChevronUp size={18} /></button>
             <button aria-label="次の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(1)}><ChevronDown size={18} /></button>
             <span className="touch-divider" />
@@ -1070,7 +1115,7 @@ export function App() {
               {mode === 'pdf' && web && <div className="build-banner"><FileText size={19} /><div><strong>PDF がありません</strong><span>現在は本文プレビューです。PC でビルドした PDF をリポジトリに含めると、ここで表示できます。</span></div></div>}
               {mode === 'pdf' && !web && <div className="build-banner"><FileText size={19} /><div><strong>まだ PDF がありません</strong><span>現在は本文プレビューです。TeX をビルドすると組版された PDF を表示します。</span></div><button className="button-outline" disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を作成しました'); })}>TeX をビルド</button></div>}
               <article className={`paper ${mode === 'tex' ? 'source-paper' : 'manuscript-prose'}`} lang={language} style={{ '--reader-scale': zoom } as React.CSSProperties}
-                onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect} onPointerDown={touch ? onTouchDown : undefined} onPointerMove={touch ? onTouchMove : undefined} onPointerUp={touch ? onTouchUp : undefined} onPointerCancel={touch ? onTouchUp : undefined} onContextMenu={event => { if (interaction.mouse !== 'shift-flip' && onReaderSelect(event, true)) { event.preventDefault(); event.stopPropagation(); } }}>
+                onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect} onPointerDown={touch ? onTouchDown : undefined} onPointerMove={touch ? onTouchMove : undefined} onPointerUp={touch ? onTouchUp : undefined} onPointerCancel={touch ? onTouchUp : undefined} onContextMenu={event => { if (touch && longPressFlip && mode !== 'tex') { event.preventDefault(); event.stopPropagation(); return; } if (interaction.mouse !== 'shift-flip' && onReaderSelect(event, true)) { event.preventDefault(); event.stopPropagation(); } }}>
                 <div className="paper-eyebrow">{language === 'ja' ? '日本語原稿' : 'ENGLISH MANUSCRIPT'}<span>{mode === 'tex' ? 'TEX SOURCE' : 'READING VIEW'}</span></div><h1>{project.title}</h1><div className="paper-rule" />
                 <ReaderBody paragraphs={paragraphs} headings={sections} commentMasks={commentHighlights?.masks} language={language} code={mode === "tex"} selectedId={selection?.source.id} selectedIndices={selection?.selectedIndices} flips={flips} onComment={beginComment} readingMasks={mode === 'tex' ? undefined : readingSummary?.masks} reviewMasks={reviewMasks} />
                 <div className="paper-end">{language === 'ja' ? '原稿の終わり' : 'END OF MANUSCRIPT'}</div>

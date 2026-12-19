@@ -136,8 +136,22 @@ try {
   await sentence(0).dispatchEvent('pointerup', at);
   await sentence(0).dispatchEvent('mouseup', { button: 0, clientX: at.clientX, clientY: at.clientY });
   await page.waitForFunction(() => !document.querySelector('.sentence-flipped'));
-  // Safari would start selecting text on the same long press.
+  // Safari would start selecting text on the same long press, or jump the selection onto the bottom toolbar.
   assert.equal(await sentence(0).evaluate(node => getComputedStyle(node).webkitUserSelect), 'none');
+  assert.equal(await toolbar.getByRole('button', { name: '反転' }).evaluate(node => getComputedStyle(node).webkitUserSelect), 'none');
+  // WebKit lacks overflow-clip-margin, so paragraph groups must not clip the right edge of prose.
+  assert.equal(await page.locator('.paragraph-group').first().evaluate(node => CSS.supports('overflow-clip-margin', '48px') || getComputedStyle(node).contentVisibility !== 'auto'), true);
+  // Even if a stray selection lands on the toolbar, it is cleared and tapping the manuscript still works.
+  await page.evaluate(() => {
+    const label = document.querySelector('.touch-toolbar button span');
+    const range = document.createRange(); range.selectNodeContents(label);
+    const picked = window.getSelection(); picked.removeAllRanges(); picked.addRange(range);
+  });
+  await page.waitForFunction(() => !window.getSelection()?.toString());
+  await sentence(1).tap();
+  await sentence(1).and(page.locator('[data-selected="true"]')).waitFor();
+  await sentence(0).tap();
+  await sentence(0).and(page.locator('[data-selected="true"]')).waitFor();
   await page.screenshot({ path: 'artifacts/web-ipad.png' });
   // Portrait: the outline moves behind a button, leaving the manuscript and the review panel side by side.
   await page.setViewportSize({ width: 834, height: 1194 });
