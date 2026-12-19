@@ -86,7 +86,11 @@ export function expandTexMacros(raw: string, macros: Record<string, TexMacro> = 
   return raw;
 }
 
-export type TexToken = { kind: 'text' | 'math' | 'sup' | 'sub' | 'sans'; value: string; display?: boolean; tags?: string[] } | { kind: 'graphic'; value: string; options: string } | { kind: 'table'; value: string; spec: string };
+export type TexToken =
+  | { kind: 'text' | 'math' | 'sup' | 'sub' | 'sans'; value: string; display?: boolean; tags?: string[] }
+  | { kind: 'ref'; value: string; target: 'equation' | 'cite'; key: string }
+  | { kind: 'graphic'; value: string; options: string }
+  | { kind: 'table'; value: string; spec: string };
 export const equationKey = (environment: string, body: string) => `${environment}:${body.replace(/\s+/g, '')}`;
 export const captionKey = (float: string, body: string) => `${float}:${body.replace(/\s+/g, '')}`;
 export function equationRows(environment: string, body: string) {
@@ -303,9 +307,33 @@ export function texTokens(input: string, context?: TexContext): TexToken[] {
         const caption = groupAt(raw, at); if (caption) { flush(); tokens.push(...texTokens(caption.value, context)); i = caption.end; continue; }
       }
       if (name === 'textcolor' || name === 'colorbox') { if (argument) { i = argument.end; continue; } }
-      if (/^(?:cite\w*|(?:eq)?ref)$/.test(name)) {
-        const option = groupAt(raw, at, '[', ']'); if (option) at = option.end;
-        const ref = groupAt(raw, at); if (ref) { carry += name.startsWith('cite') ? ` [${ref.value}] ` : resolveTexReferences(`\\${name}{${ref.value}}`, context?.references); i = ref.end; continue; }
+      if (/^(?:(?:auto|text|paren|foot|full|super)?cite\w*|(?:eq|[cC]|auto)?ref)$/.test(name)) {
+        for (let option; (option = groupAt(raw, at, '[', ']'));) at = option.end;
+        const ref = groupAt(raw, at);
+        if (ref) {
+          const keys = ref.value.split(',').map(part => part.trim()).filter(Boolean);
+          if (/cite/.test(name)) {
+            carry += ' [';
+            keys.forEach((key, index) => {
+              if (index) carry += ', ';
+              if (context?.citations && Object.hasOwn(context.citations, key)) {
+                flush();
+                tokens.push({ kind: 'ref', value: key, target: 'cite', key });
+              } else carry += key;
+            });
+            carry += '] ';
+          } else {
+            keys.forEach((key, index) => {
+              if (index) carry += ', ';
+              const label = resolveTexReferences(`\\${name === 'eqref' ? 'eqref' : 'ref'}{${key}}`, context?.references);
+              if (context?.equationLabels && Object.hasOwn(context.equationLabels, key)) {
+                flush();
+                tokens.push({ kind: 'ref', value: label, target: 'equation', key });
+              } else carry += label;
+            });
+          }
+          i = ref.end; continue;
+        }
       }
       if (['textbf', 'textit', 'emph', 'textrm', 'textnormal', 'text', 'mbox', 'footnote', 'url'].includes(name) && argument) { flush(); tokens.push(...texTokens(argument.value, context)); i = argument.end; continue; }
       if (Object.hasOwn(symbols, name)) { carry += symbols[name]; i = at; if (raw.slice(i, i + 2) === '{}') i += 2; continue; }

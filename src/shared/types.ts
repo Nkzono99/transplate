@@ -35,7 +35,35 @@ export interface DocumentInfo {
 }
 export interface ManuscriptHeading { id: string; title: string; level: number; kind?: string; number?: string; appendix?: boolean; labels?: string[]; paragraphId?: string }
 export interface TexMacro { body: string; args: number; optional?: string }
-export interface TexContext { macros: Record<string, TexMacro>; graphicsPaths: string[]; references?: Record<string, string>; equations?: Record<string, string[]>; captions?: Record<string, string> }
+export interface EquationReference { tex: string; tag?: string }
+export interface CitationEntry {
+  key: string;
+  authors?: string;
+  year?: string;
+  title?: string;
+  titleItalic?: boolean;
+  containerPrefix?: string;
+  container?: string;
+  containerItalic?: boolean;
+  volume?: string;
+  issue?: string;
+  pages?: string;
+  note?: string;
+  publisher?: string;
+  doi?: string;
+  url?: string;
+  /** Fallback text for plain `\bibitem` entries. */
+  raw?: string;
+}
+export interface TexContext {
+  macros: Record<string, TexMacro>;
+  graphicsPaths: string[];
+  references?: Record<string, string>;
+  equations?: Record<string, string[]>;
+  captions?: Record<string, string>;
+  equationLabels?: Record<string, EquationReference>;
+  citations?: Record<string, CitationEntry>;
+}
 export interface FigureRequest { language: Language; path: string; root: string }
 export interface FigureAsset { file: string; mime: string; data: Uint8Array }
 export interface RecentProject { root: string; title: string; lastOpened: number }

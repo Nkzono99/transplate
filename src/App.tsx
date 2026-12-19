@@ -16,6 +16,7 @@ import { SentenceText } from './components/SentenceText';
 import { ReaderBody, type SentenceFlips } from './components/ReaderBody';
 import { findCommentParagraph, indexCommentHighlights, selectParagraph, selectionComments } from './shared/review-selection';
 import { CommentCard } from './components/CommentCard';
+import { ReferencePopover } from './components/ReferencePopover';
 import { PreviewProvider } from './components/PreviewContext';
 import { readInteraction, mouseFlips, revealSentence, selectionContainsPoint, shortcut, shortcutLabel } from './shared/interaction';
 import { splitSentences } from './shared/sentences';
@@ -50,7 +51,6 @@ function blockedTouchSelection(node: Node | null, longPress: boolean, currentMod
 }
 const noHeadings: ManuscriptHeading[] = [];
 const noPositions: number[] = [];
-type Handoff = { root: string; language: Language; section: string };
 type Modal = 'clone' | 'git' | 'log' | null;
 type ScrollAnchor = { id: string; offset: number };
 /** Reading position carried across a language switch: the counterpart paragraph, or the scroll ratio when none is found. */
@@ -93,7 +93,6 @@ export function App() {
   const [readingMode, setReadingMode] = useState(() => (localStorage.getItem('transplate.readingMode') ?? String(web)) === 'true');
   const [readingMenu, setReadingMenu] = useState<ReadingMenu | null>(null);
   const [quickComments, setQuickComments] = useState(() => readQuickComments(localStorage.getItem('transplate.quickComments')));
-  const [handoff, setHandoff] = useState<Handoff | null>(null);
   const [pullChoice, setPullChoice] = useState<{ ahead: number; behind: number } | null>(null);
   const [flagsCleared, setFlagsCleared] = useState(false);
   const focusAfterSelection = focusCommentOnSelect && !readingMode;
@@ -135,6 +134,7 @@ export function App() {
   const selectionInput = useRef<HTMLTextAreaElement>(null);
   const [commentHost, setCommentHost] = useState<HTMLElement | null>(null);
   const documentArea = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
   const sentenceReveal = useRef(0);
   const pdfCommandSequence = useRef(0);
   // The sentence reached with the next-flag key. While it stays selected, saving a comment moves on to the next flag.
@@ -304,7 +304,7 @@ export function App() {
         return;
       }
       if (event.key === 'Shift') setShift(true);
-      if (event.key === 'Escape' && !modal) { setHandoff(null); setPullChoice(null); syncing.current = false; setCommentAction(null); setProjectPicker(false); ++sequence.current; setFlips({}); setFlipReset(value => value + 1); setSelection(null); window.getSelection()?.removeAllRanges(); }
+      if (event.key === 'Escape' && !modal) { setPullChoice(null); syncing.current = false; setCommentAction(null); setProjectPicker(false); ++sequence.current; setFlips({}); setFlipReset(value => value + 1); setSelection(null); window.getSelection()?.removeAllRanges(); }
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && !modal && !showUpdates && currentView.current) { event.preventDefault(); setFind(value => value + 1); return; }
       if ((event.ctrlKey || event.metaKey) && event.key === 'o' && !web) { event.preventDefault(); if (api && !busy) void openProject(); }
     }
@@ -314,6 +314,35 @@ export function App() {
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
   }, [busy, perform, modal, showUpdates, interaction.focus, interaction.sync, selection, focusComment, focusDocument]);
   useEffect(() => { if (phone && mode !== 'reader') setMode('reader'); }, [phone, mode]);
+  // Lock the root viewport on touch screens and keep the top header anchored to the visual viewport when zoomed or panned.
+  useEffect(() => {
+    if (!touch) return;
+    document.documentElement.classList.add('touch-locked');
+    const syncHeader = () => {
+      if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+      const header = headerRef.current, vv = window.visualViewport;
+      if (!header || !vv) return;
+      const scale = vv.scale || 1;
+      const moved = scale > 1.005 || Math.abs(vv.offsetTop) > 0.5 || Math.abs(vv.offsetLeft) > 0.5;
+      if (!moved) { header.style.transform = ''; header.style.width = ''; return; }
+      header.style.transform = `translate3d(${vv.offsetLeft}px, ${vv.offsetTop}px, 0) scale(${1 / scale})`;
+      header.style.width = `${Math.round(vv.width * scale)}px`;
+    };
+    syncHeader();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', syncHeader);
+    vv?.addEventListener('scroll', syncHeader);
+    window.addEventListener('scroll', syncHeader, { passive: true });
+    window.addEventListener('resize', syncHeader);
+    return () => {
+      document.documentElement.classList.remove('touch-locked');
+      vv?.removeEventListener('resize', syncHeader);
+      vv?.removeEventListener('scroll', syncHeader);
+      window.removeEventListener('scroll', syncHeader);
+      window.removeEventListener('resize', syncHeader);
+      if (headerRef.current) { headerRef.current.style.transform = ''; headerRef.current.style.width = ''; }
+    };
+  }, []);
   useEffect(() => { setSheet('peek'); }, [selection?.source.id, selection?.selectedIndices?.join(',')]);
   useEffect(() => { if (!flagsCleared) return; const timer = setTimeout(() => setFlagsCleared(false), 850); return () => clearTimeout(timer); }, [flagsCleared]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4500); return () => clearTimeout(timer); }, [notice]);
@@ -436,7 +465,7 @@ export function App() {
     if (!right && event.button !== 0) return false;
     const modifier = shifted.current || event.shiftKey;
     shifted.current = false;
-    if ((event.target as Element).closest('button,.embedded-figure')) return false;
+    if ((event.target as Element).closest('button,.embedded-figure,.tex-ref')) return false;
     const picked = window.getSelection();
     const hasSelection = !!picked?.rangeCount && !picked.isCollapsed;
     const inPaper = hasSelection && event.currentTarget.contains(picked!.anchorNode) && event.currentTarget.contains(picked!.focusNode);
@@ -505,7 +534,7 @@ export function App() {
   }, [longPressFlip, mode]);
   /** The sentence under a finger, as a click on it would select it. */
   function sentenceRequest(target: Element): SelectionRequest | undefined {
-    if (target.closest('button,.embedded-figure')) return;
+    if (target.closest('button,.embedded-figure,.tex-ref')) return;
     const sentence = target.closest<HTMLElement>('[data-sentence]'), paragraph = sentence?.closest<HTMLElement>('[data-paragraph]');
     const indices = [...new Set((sentence?.dataset.sourceIndices ?? '').split(',').map(Number))];
     if (!paragraph?.dataset.paragraph || !indices.length) return;
@@ -515,6 +544,7 @@ export function App() {
   // (as the toolbar's buttons do). Pointer events are used because Safari may keep the second tap's click to itself.
   function onTouchDown(event: React.PointerEvent<HTMLElement>) {
     if (event.pointerType === 'mouse' || !event.isPrimary) return;
+    if ((event.target as Element).closest('.tex-ref')) return;
     tapHandled.current = -Infinity;
     if (press.current) clearTimeout(press.current.timer);
     if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.touch-toolbar')) document.activeElement.blur();
@@ -652,7 +682,6 @@ export function App() {
         { backgroundColor: 'transparent' },
       ], { id: 'paragraph-reading-complete', duration: 560, easing: 'ease-out' });
     }
-    if (result?.completedSection && project) setHandoff({ root: project.root, language, section: result.completedSection });
     return result;
   }
 
@@ -914,10 +943,6 @@ export function App() {
     ? readingSummary?.sections.get(readingMenu.headingId) : undefined;
   const readingComplete = !!readingSummary?.total && readingSummary.read === readingSummary.total;
   const chaptered = sections.some(heading => heading.kind === 'chapter');
-  const handoffCount = handoff && handoff.root === project?.root && handoff.language === language
-    ? handoff.section === 'all' ? readingSummary : readingSummary?.sections.get(handoff.section) : undefined;
-  const handoffHeading = handoff && sections.find(heading => heading.id === handoff.section);
-  const handoffFlags = handoffCount ? handoffCount.flagged + handoffCount.both : 0;
   const selectedComments = useMemo(() => doc && project && selection?.source.language === language ? selectionComments(doc, project.comments, selection) : [], [doc, project, selection, language]);
   const selectedCommentIds = useMemo(() => new Set(selectedComments.map(comment => comment.id)), [selectedComments]);
   const updateComment = useCallback(async (id: string, body: string) => !!await perform('コメントを更新', () => api!.updateComment(id, body), p => { setProject(p); setNotice('コメントを更新しました'); }), [perform]);
@@ -972,7 +997,7 @@ export function App() {
   const comments = useMemo(() => project?.comments.filter(c => commentFilter === 'all' || c.language === commentFilter) ?? [], [project?.comments, commentFilter]);
 
   return <PreviewProvider project={project} language={language} assetVersion={assetVersion} fonts={fonts}><div className={`app${shift ? ' is-shifting' : ''}${touch ? ' is-touch' : ''}${touch && longPressFlip ? ' long-press-flip' : ''}${phone ? ' is-phone' : ''}`} style={fontStyles}>
-    <header className="app-header">
+    <header ref={headerRef} className="app-header">
       <div className="brand"><span className="brand-symbol"><img src={appIcon} alt="" aria-hidden="true" /></span><span>transplate<span className="brand-period">.</span></span><span className="preview-tag">DESKTOP</span></div>
       <div className="project-switcher">
         <button className="header-project" aria-label="論文プロジェクトを切り替え" aria-expanded={projectPicker} disabled={!!busy} onClick={() => setProjectPicker(open => !open)}>{project ? <>
@@ -1124,14 +1149,6 @@ export function App() {
           </div>
           {touch && !phone && actionBar}
           {find > 0 && <FindBar scroller={documentArea} focusRequest={find} onClose={() => { setFind(0); focusDocument(); }} />}
-          {handoff && handoffCount && <div className="handoff-bar" role="status">
-            <Check size={14} aria-hidden="true" />
-            <span className="handoff-summary"><strong>{handoff.section === 'all' ? '原稿全体' : `${handoffHeading?.number ? `${handoffHeading.number} ` : ''}${handoffHeading?.title ?? 'この章・節'}`}</strong>を読み終えました<small>コメント {handoffCount.commented + handoffCount.both} 文 · フラグ残り {handoffFlags} 文</small></span>
-            {handoffFlags > 0
-              ? <button className="button-outline" disabled={!!busy} onClick={() => { focusDocument(); void goToFlag(handoff.section === 'all' ? undefined : handoff.section); }}><Flag size={13} />フラグを消化</button>
-              : <button className="button-dark" disabled={!project.git.available || !!busy} onClick={() => { setHandoff(null); if (gitSync) void sync(); else showGit(); }}>{gitSync ? <><RefreshCw size={14} />Sync</> : <><GitCommitHorizontal size={14} />Commit & Push</>}</button>}
-            <button className="icon-button" title="閉じる" aria-label="読了の案内を閉じる" onClick={() => { setHandoff(null); focusDocument(); }}><X size={14} /></button>
-          </div>}
           <footer className="document-footer"><span><Circle size={7} fill="currentColor" />{mode === 'pdf' && pdf ? 'PDF' : mode === 'tex' ? 'TeX ソース' : '本文プレビュー'}</span><span className="footer-status">{paragraphs.length} 段落 · {names[language]}{flagPositions.length > 0 && <button className="footer-flags" title="次のフラグへ移動" disabled={!!busy} onClick={() => { focusDocument(); void goToFlag(); }}><Flag size={10} />フラグ残り {flagPositions.length} 文</button>}</span>{!web && <button disabled={!paragraphs.length || !!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setMode('pdf'); setNotice('PDF を更新しました'); })}><RefreshCw size={12} />ビルド</button>}</footer>
         </section>
 
@@ -1182,6 +1199,7 @@ export function App() {
       }} /> : modal === 'log' ? <pre className="log-output">{log || 'まだ実行ログはありません。'}</pre> : project && <><div className="git-summary"><GitBranch size={14} />{project.git.branch}<span>↑{project.git.ahead} 未 Push · ↓{project.git.behind}</span></div><p className="small muted">コミットするファイルを選択してください。添削のある原稿と、保存した対応情報が初期選択されます。</p><div className="file-list">{project.git.files.length ? project.git.files.map(f => <label key={f.path}><input type="checkbox" checked={pickedFiles.includes(f.path)} onChange={e => { setPickedFiles(current => e.target.checked ? [...current, f.path] : current.filter(p => p !== f.path)); setDiff(''); }} /><code>{f.status}</code><span>{f.path}</span></label>) : <div className="clean-tree"><Check size={16} />変更はすべてコミット済みです。</div>}</div><button className="quiet" disabled={!pickedFiles.length || !!busy} onClick={() => void perform('差分を取得', () => api!.diff(pickedFiles), setDiff)}><Code2 size={14} />選択ファイルの差分を見る</button>{diff && <pre className="diff-output">{diff}</pre>}<label>コミットメッセージ<input value={message} onChange={e => setMessage(e.target.value)} /></label><div className="git-buttons"><label className="git-push-option"><input type="checkbox" checked={pushAfterCommit} disabled={!!busy} onChange={event => setPushAfterCommit(event.target.checked)} />コミット後に続けて Push する</label><button className={pushAfterCommit && project.git.remote ? 'button-dark' : 'button-outline'} disabled={!pickedFiles.length || !message.trim() || !!busy} onClick={() => void commitPicked()}><GitCommitHorizontal size={15} />{pushAfterCommit && project.git.remote ? 'Commit & Push' : 'Commit'}</button><button className={pushAfterCommit && project.git.remote ? 'button-outline' : 'button-dark'} disabled={!project.git.remote || !!busy} onClick={() => void pullThenPush(project, 'Push が完了しました')}><ArrowUp size={15} />Push{project.git.ahead > 0 && ` (${project.git.ahead})`}</button></div><div className="remote-label">{project.git.remote || 'リモートが未設定です。Git で origin を設定してください。'}</div></>}
     </section></div>}
     {commentAction && <button className="selection-comment-action" style={{ left: commentAction.x, top: commentAction.y }} onMouseDown={event => event.preventDefault()} onClick={() => void beginComment(commentAction.request)}><MessageSquare size={14} />コメント</button>}
+    <ReferencePopover resetKey={`${project?.root ?? ''}:${language}:${mode}`} />
     <button className="log-button" title="実行ログ" aria-label="実行ログ" onClick={() => setModal('log')}><Code2 size={13} /></button>
   </div></PreviewProvider>;
 }

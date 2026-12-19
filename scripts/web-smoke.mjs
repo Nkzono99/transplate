@@ -49,6 +49,9 @@ const figure = await PDFDocument.create();
 figure.addPage([300, 200]).drawText('Figure', { x: 40, y: 90, size: 40, font: await figure.embedFont(StandardFonts.Helvetica) });
 files.set('figures/plot.pdf', Buffer.from(await figure.save()));
 files.set('manuscript/sections/introduction.tex', Buffer.concat([files.get('manuscript/sections/introduction.tex'), Buffer.from('\n\\begin{figure}[t]\n\\centering\n\\includegraphics[width=0.6\\linewidth]{plot}\n\\caption{テスト図。}\n\\end{figure}\n')]));
+files.set('manuscript/refs.bib', Buffer.from('@article{hockney1988, author={Hockney, Roger W. and Eastwood, James W.}, title={Computer Simulation Using Particles}, journal={Journal of Computational Physics}, year={1988}, volume={76}, number={2}, pages={101--125}}\n'));
+files.set('manuscript/main.tex', Buffer.from(files.get('manuscript/main.tex').toString('utf8').replace('\\end{document}', '\\bibliography{refs}\n\\end{document}')));
+files.set('manuscript/sections/results.tex', Buffer.from(files.get('manuscript/sections/results.tex').toString('utf8').replace('\\begin{equation}', '\\begin{equation}\\label{eq:err}').replace('この結果は、', '式\\eqref{eq:err}と文献\\cite{hockney1988}より、この結果は、')));
 const fake = new FakeGitHub(files);
 let online = true;
 /** The fake answers on the app's origin under /__github; the app is pointed there through localStorage. */
@@ -119,6 +122,21 @@ try {
   await page.locator('.embedded-figure').first().scrollIntoViewIfNeeded();
   await page.locator('.embedded-figure canvas').first().waitFor();
   assert.equal(await page.locator('.figure-error').count(), 0);
+  // Touching or hovering an equation reference / citation opens a nearby preview without flipping the sentence.
+  const eqRef = page.locator('.tex-ref[data-ref-kind="equation"]').first();
+  await eqRef.scrollIntoViewIfNeeded();
+  await eqRef.dispatchEvent('pointerover', { pointerType: 'pen', bubbles: true });
+  await page.locator('.ref-popover-equation .katex').waitFor();
+  await eqRef.tap();
+  await page.locator('.ref-popover-equation').waitFor();
+  await page.screenshot({ path: 'artifacts/web-ipad-eq-popover.png' });
+  const citeRef = page.locator('.tex-ref[data-ref-kind="cite"]').first();
+  await citeRef.tap();
+  await page.locator('.ref-popover-cite').waitFor();
+  assert.match(await page.locator('.ref-popover-apa').innerText(), /Hockney, R\. W\., & Eastwood, J\. W\. \(1988\)/);
+  await page.screenshot({ path: 'artifacts/web-ipad-cite-popover.png' });
+  await page.locator('.ref-popover .icon-button').tap();
+  await page.waitForFunction(() => !document.querySelector('.ref-popover'));
   await page.locator('.document-scroll').evaluate(node => { node.scrollTop = 0; });
 
   // Review without a keyboard: select, flip, read, flag and comment from the toolbar.
@@ -141,6 +159,9 @@ try {
   assert.equal(await toolbar.getByRole('button', { name: '反転' }).evaluate(node => getComputedStyle(node).webkitUserSelect), 'none');
   // WebKit lacks overflow-clip-margin, so paragraph groups must not clip the right edge of prose.
   assert.equal(await page.locator('.paragraph-group').first().evaluate(node => CSS.supports('overflow-clip-margin', '48px') || getComputedStyle(node).contentVisibility !== 'auto'), true);
+  // Root viewport is locked on touch screens so scrolling never pulls the top header out of place.
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).position), 'fixed');
+  assert.equal(await page.locator('.app-header').evaluate(node => Math.round(node.getBoundingClientRect().top)), 0);
   // Even if a stray selection lands on the toolbar, it is cleared and tapping the manuscript still works.
   await page.evaluate(() => {
     const label = document.querySelector('.touch-toolbar button span');
@@ -198,6 +219,7 @@ try {
   await composer.fill('圏外で書いたコメント。');
   await page.getByRole('button', { name: 'コメントを追加', exact: true }).tap();
   await sentence(2).and(page.locator('.sentence-commented')).waitFor();
+  assert.equal(await page.getByText('を読み終えました').count(), 0);
   await sync.tap();
   await page.getByRole('alert').filter({ hasText: 'GitHub に接続できません' }).waitFor();
   await page.getByRole('button', { name: 'エラーを閉じる' }).tap();

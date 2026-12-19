@@ -28,6 +28,7 @@ function TokenPieces({ pieces, language, omitGraphics = false }: { pieces: TexTo
     if (piece.kind === 'sup') return <sup key={index}><TexContent raw={piece.value} language={language} omitGraphics={omitGraphics} /></sup>;
     if (piece.kind === 'sub') return <sub key={index}><TexContent raw={piece.value} language={language} omitGraphics={omitGraphics} /></sub>;
     if (piece.kind === 'sans') return <span className="tex-sans" key={index}><TexContent raw={piece.value} language={language} omitGraphics={omitGraphics} /></span>;
+    if (piece.kind === 'ref') return <span className="tex-ref" key={index} data-ref-kind={piece.target} data-ref-key={piece.key} data-ref-lang={language} role="button" tabIndex={0} aria-haspopup="dialog">{piece.value}</span>;
     return <MathPiece key={index} value={piece.value} display={!!piece.display} tags={piece.tags} />;
   })}</>;
 }

@@ -16,6 +16,7 @@ import { auxReferences } from './math-numbering';
 import { mergeAlignments, reapplyComments } from './reapply';
 import { readable } from '../src/shared/manuscript-text';
 import { expandTexMacros, resolveTexReferences } from '../src/shared/tex';
+import { parseThebibliography } from '../src/shared/bibliography';
 import { changedSentenceKeys } from '../src/shared/reading-progress';
 
 const exists = async (file: string) => stat(file).then(() => true, () => false);
@@ -106,8 +107,24 @@ export class ProjectService {
           Object.assign(tex.context.references!, await readAux(aux));
         }
       }
+      const bbl = output.replace(/\.pdf$/i, '.bbl');
+      if (await exists(path.join(this.root, bbl))) {
+        const absolute = await inside(this.root, bbl), info = await stat(absolute);
+        if (info.size < 5_000_000) {
+          const fallback = parseThebibliography(await readFile(absolute, 'utf8'));
+          if (Object.keys(fallback).length) {
+            tex.context.citations = Object.assign(Object.create(null), fallback, tex.context.citations);
+          }
+        }
+      }
       const paragraphs = manuscript.paragraphs.map(paragraph => ({ ...paragraph, text: readable(resolveTexReferences(expandTexMacros(paragraph.raw, tex.context.macros), tex.context.references)) }));
       documents[language] = { main, pdf, pdfTime, stale, paragraphs, headings: manuscript.headings, tex: tex.context };
+    }
+    // Share bibliography entries across languages as fallback when only one manuscript declares \bibliography.
+    if (documents.ja?.tex && documents.en?.tex && (documents.ja.tex.citations || documents.en.tex.citations)) {
+      const jaCites = documents.ja.tex.citations, enCites = documents.en.tex.citations;
+      if (enCites) documents.ja.tex.citations = Object.assign(Object.create(null), enCites, jaCites);
+      if (jaCites) documents.en.tex.citations = Object.assign(Object.create(null), jaCites, enCites);
     }
     let alignments: Alignment[] = [];
     for (const file of ['.transplate/alignment.json', '.transpalate/alignment.json']) {

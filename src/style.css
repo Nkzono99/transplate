@@ -355,11 +355,14 @@
 /* Touch (iPad): a toolbar stands in for keys and right-click; taps do not zoom.
    Keep UI chrome (especially the bottom toolbar) unselectable so a long press in the manuscript
    never lets Safari jump its selection onto buttons and trap the reader. */
-.is-touch{touch-action:manipulation;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html.touch-locked,html.touch-locked body{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
+.is-touch{height:100%;height:100dvh;touch-action:manipulation;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.is-touch .app-header{position:relative;z-index:35;transform-origin:0 0;will-change:transform}
+.is-touch .document-scroll,.is-touch .sidebar,.is-touch .outline,.is-touch .review-context,.is-touch .comments-content{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .is-touch .document-scroll{padding-bottom:96px}
 /* touch-action stops at a scroll container, so the manuscript needs its own to keep Safari from taking double taps as zoom. */
 .is-touch .document-scroll,.is-touch .document-scroll *{touch-action:manipulation}.is-touch .paper{-webkit-touch-callout:none}
-.is-touch input,.is-touch textarea,.is-touch select,.is-touch .source-paper,.is-touch .textLayer,.is-touch .source-quote p,.is-touch .translation-card,.is-touch .comment-body,.is-touch .log-output,.is-touch .diff-output,.is-touch .error-banner{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+.is-touch input,.is-touch textarea,.is-touch select,.is-touch .source-paper,.is-touch .textLayer,.is-touch .source-quote p,.is-touch .translation-card,.is-touch .comment-body,.is-touch .log-output,.is-touch .diff-output,.is-touch .error-banner,.is-touch .ref-popover-body{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 .is-touch:not(.long-press-flip) .manuscript-prose{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 /* A long press flips the sentence, so Safari must not start selecting text there or in controls. */
 .is-touch.long-press-flip .manuscript-prose,.is-touch button,.is-touch button *,.is-touch .touch-toolbar,.is-touch .touch-toolbar *,.is-touch .paper-eyebrow,.is-touch .paper-end,.is-touch .paragraph-action,.is-touch .paragraph-comments{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
@@ -461,3 +464,20 @@
 @media (max-width:1200px){.is-touch .workspace.review-closed{grid-template-columns:190px minmax(0,1fr)}}
 @media (max-width:1100px){.is-touch .workspace.review-closed{grid-template-columns:minmax(0,1fr)}}
 @media (min-width:1600px){.is-touch .workspace.review-closed{grid-template-columns:244px minmax(0,1fr)}}
+
+/* Inline equation references and citations open a nearby preview on hover or pen/finger tap. */
+.tex-ref{text-decoration:underline dotted color-mix(in srgb,var(--theme-accent) 65%,transparent);text-underline-offset:3px;text-decoration-thickness:1px;border-radius:3px;cursor:pointer;transition:background-color .12s,color .12s}
+.tex-ref:focus-visible,.tex-ref[data-active="true"]{background:var(--theme-accent-soft);color:var(--theme-accent-text)}
+@media (hover:hover){.app:not(.is-touch) .tex-ref:hover{background:var(--theme-accent-soft);color:var(--theme-accent-text)}}
+.tex-ref:focus-visible{outline:1px solid var(--theme-accent);outline-offset:1px}
+.ref-popover{position:fixed;z-index:42;min-width:220px;max-width:min(560px,calc(100vw - 24px));max-height:min(340px,calc(100vh - 24px));display:flex;flex-direction:column;border:1px solid var(--theme-border);border-radius:9px;background:var(--theme-paper);color:var(--theme-fg);box-shadow:0 10px 30px color-mix(in srgb,var(--theme-fg) 16%,transparent);overflow:hidden}
+.ref-popover-header{display:flex;align-items:center;gap:8px;padding:7px 8px 7px 13px;border-bottom:1px solid var(--theme-border);background:var(--theme-panel);font-family:Inter,"Segoe UI","Noto Sans JP","Yu Gothic UI",sans-serif;font-size:10px;color:var(--theme-secondary)}
+.ref-popover-label{font-weight:600;letter-spacing:.4px}
+.ref-popover-key{font-family:Consolas,monospace;font-size:10px;color:var(--theme-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ref-popover-header .icon-button{margin-left:auto;width:24px;height:24px}
+.ref-popover-body{padding:13px 16px;overflow:auto;scrollbar-width:thin}
+.ref-popover-math{font-size:14px;line-height:1.6}
+.ref-popover-math .display-math{margin:0;padding-right:42px}
+.ref-popover-apa{margin:0;font-family:Georgia,"Yu Mincho","Noto Serif JP",serif;font-size:12.5px;line-height:1.75;color:var(--theme-fg);overflow-wrap:anywhere}
+.ref-popover-apa em{font-style:italic}
+.ref-popover-link{color:var(--theme-accent-text);word-break:break-all}
