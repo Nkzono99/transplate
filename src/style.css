@@ -358,16 +358,22 @@
 html.touch-locked,html.touch-locked body{height:100%;overflow:hidden;overscroll-behavior:none}
 .is-touch{position:fixed;inset:0;height:auto;touch-action:manipulation;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .is-touch .find-bar input{font-size:16px;width:220px}
-.is-touch .app-header{position:relative;z-index:35;transform-origin:0 0;will-change:transform}
+.is-touch .app-header{position:relative;z-index:35;transform-origin:0 0;will-change:transform;touch-action:none}
+.is-touch .project-menu{touch-action:pan-y}
+.is-touch .document-footer{touch-action:none}
+.is-touch .touch-toolbar{touch-action:pan-x}
 .is-touch .document-scroll,.is-touch .sidebar,.is-touch .outline,.is-touch .review-context,.is-touch .comments-content{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .is-touch .document-scroll{padding-bottom:96px}
 /* touch-action stops at a scroll container, so the manuscript needs its own to keep Safari from taking double taps as zoom. */
-.is-touch .document-scroll,.is-touch .document-scroll *{touch-action:manipulation}.is-touch .paper{-webkit-touch-callout:none}
+.is-touch .document-scroll,.is-touch .paper,.is-touch .pdf-stack,.is-touch .display-math,.is-touch .tex-table-scroll{touch-action:manipulation}
+.is-touch .paper{-webkit-touch-callout:none;box-shadow:none;border:1px solid var(--theme-border)}
+/* Isolate paragraph layout/style on touch screens without paint clipping, keeping WebKit scrolling responsive. */
+.is-touch .paragraph-group{contain:layout style}
 .is-touch input,.is-touch textarea,.is-touch select,.is-touch .source-paper,.is-touch .textLayer,.is-touch .source-quote p,.is-touch .translation-card,.is-touch .comment-body,.is-touch .log-output,.is-touch .diff-output,.is-touch .error-banner,.is-touch .ref-popover-body{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 .is-touch:not(.long-press-flip) .manuscript-prose{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 /* A long press flips the sentence, so Safari must not start selecting text there or in controls. */
 .is-touch.long-press-flip .manuscript-prose,.is-touch button,.is-touch button *,.is-touch .touch-toolbar,.is-touch .touch-toolbar *,.is-touch .paper-eyebrow,.is-touch .paper-end,.is-touch .paragraph-action,.is-touch .paragraph-comments{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-.touch-toolbar{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);z-index:18;display:flex;align-items:center;gap:2px;padding:5px;max-width:calc(100% - 24px);overflow-x:auto;border:1px solid var(--theme-border);border-radius:12px;background:color-mix(in srgb,var(--theme-paper) 94%,transparent);backdrop-filter:blur(8px);box-shadow:0 8px 28px color-mix(in srgb,var(--theme-fg) 14%,transparent)}
+.touch-toolbar{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);z-index:18;display:flex;align-items:center;gap:2px;padding:5px;max-width:calc(100% - 24px);overflow-x:auto;border:1px solid var(--theme-border);border-radius:12px;background:color-mix(in srgb,var(--theme-paper) 97%,transparent);box-shadow:0 8px 28px color-mix(in srgb,var(--theme-fg) 14%,transparent)}
 .touch-toolbar button{flex-shrink:0;gap:6px;min-width:44px;min-height:44px;padding:0 12px;border-radius:9px;font-size:12px;color:var(--theme-secondary);white-space:nowrap}
 .touch-toolbar button:not(:disabled):active{background:var(--theme-panel)}
 .touch-toolbar button[aria-pressed=true]{color:var(--theme-accent-text);background:var(--theme-accent-soft)}
@@ -457,14 +463,17 @@ html.touch-locked,html.touch-locked body{height:100%;overflow:hidden;overscroll-
 }
 
 /* iPad: the review panel can be closed so the manuscript takes the whole width. Closed, it stays in the page
-   (invisible) so the comment button can still focus its input and open it within the tap. */
+   (invisible) so the comment button can still focus its input and open it within the tap.
+   When opened temporarily to write a comment, it overlays the right edge so the manuscript does not shift. */
 .is-touch .workspace{position:relative}
-.is-touch .workspace.review-closed{grid-template-columns:221px minmax(0,1fr)}
+.is-touch .workspace.review-closed,.is-touch .workspace.review-overlay{grid-template-columns:221px minmax(0,1fr)}
 .is-touch .workspace.review-closed>.review-panel{position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none;-webkit-user-select:none;user-select:none}
 .is-touch .workspace.review-closed>.review-panel :not(textarea){-webkit-user-select:none;user-select:none}
-@media (max-width:1200px){.is-touch .workspace.review-closed{grid-template-columns:190px minmax(0,1fr)}}
-@media (max-width:1100px){.is-touch .workspace.review-closed{grid-template-columns:minmax(0,1fr)}}
-@media (min-width:1600px){.is-touch .workspace.review-closed{grid-template-columns:244px minmax(0,1fr)}}
+.is-touch .workspace.review-overlay>.review-panel{position:absolute;inset:0 0 0 auto;width:342px;max-width:min(360px,88vw);z-index:28;box-shadow:-8px 0 30px color-mix(in srgb,var(--theme-fg) 14%,transparent)}
+.is-touch .comment-composer textarea,.is-touch .comment-edit textarea{font-size:16px}
+@media (max-width:1200px){.is-touch .workspace.review-closed,.is-touch .workspace.review-overlay{grid-template-columns:190px minmax(0,1fr)}.is-touch .workspace.review-overlay>.review-panel{width:310px}}
+@media (max-width:1100px){.is-touch .workspace.review-closed,.is-touch .workspace.review-overlay{grid-template-columns:minmax(0,1fr)}.is-touch .workspace.review-overlay>.review-panel{width:300px}}
+@media (min-width:1600px){.is-touch .workspace.review-closed,.is-touch .workspace.review-overlay{grid-template-columns:244px minmax(0,1fr)}.is-touch .workspace.review-overlay>.review-panel{width:370px}}
 
 /* Inline equation references and citations open a nearby preview on hover or pen/finger tap. */
 .tex-ref{text-decoration:underline dotted color-mix(in srgb,var(--theme-accent) 65%,transparent);text-underline-offset:3px;text-decoration-thickness:1px;border-radius:3px;cursor:pointer;transition:background-color .12s,color .12s}

@@ -157,8 +157,10 @@ export function App() {
   /** iPad: the translation and comment panel is closed by default, leaving the manuscript the whole width. */
   const tablet = touch && !phone;
   const [reviewOpen, setReviewOpen] = useState(() => (localStorage.getItem('transplate.reviewPanel') ?? (touch ? 'closed' : 'open')) === 'open');
-  /** Opened only to write a comment; it closes again once the comment is saved. */
+  /** Opened only to write a comment; floats over the right edge on iPad and closes once saved. */
+  const [reviewOverlay, setReviewOverlay] = useState(false);
   const reviewTemporary = useRef(false);
+  const reviewScrollAnchor = useRef<{ element: Element; offset: number } | null>(null);
   const tabletRef = useRef(tablet); tabletRef.current = tablet;
   const reviewOpenRef = useRef(reviewOpen); reviewOpenRef.current = reviewOpen;
   const focusDocument = useCallback(() => {
@@ -168,7 +170,7 @@ export function App() {
   const focusComment = useCallback(() => {
     // Focus inside the tap itself, so iOS opens the keyboard; the sheet grows when the input gains focus.
     if (phoneRef.current) setSheet('compose');
-    if (tabletRef.current && !reviewOpenRef.current) { reviewTemporary.current = true; setReviewOpen(true); }
+    if (tabletRef.current && !reviewOpenRef.current) { reviewTemporary.current = true; setReviewOverlay(true); setReviewOpen(true); }
     const input = selectionInput.current;
     if (input) {
       input.focus({ preventScroll: true });
@@ -330,16 +332,29 @@ export function App() {
     };
     syncHeader();
     const vv = window.visualViewport;
+    let blurTimer: number | undefined;
+    const onFocusOut = () => { clearTimeout(blurTimer); blurTimer = window.setTimeout(syncHeader, 120); };
+    const header = headerRef.current;
+    // Block touch-dragging the header bar itself (except inside the scrollable project menu) so Safari never drags it off-screen.
+    const blockHeaderDrag = (event: TouchEvent) => {
+      if ((event.target as Element | null)?.closest('.project-menu')) return;
+      event.preventDefault();
+    };
+    header?.addEventListener('touchmove', blockHeaderDrag, { passive: false });
     vv?.addEventListener('resize', syncHeader);
     vv?.addEventListener('scroll', syncHeader);
     window.addEventListener('scroll', syncHeader, { passive: true });
     window.addEventListener('resize', syncHeader);
+    document.addEventListener('focusout', onFocusOut);
     return () => {
+      clearTimeout(blurTimer);
       document.documentElement.classList.remove('touch-locked');
+      header?.removeEventListener('touchmove', blockHeaderDrag);
       vv?.removeEventListener('resize', syncHeader);
       vv?.removeEventListener('scroll', syncHeader);
       window.removeEventListener('scroll', syncHeader);
       window.removeEventListener('resize', syncHeader);
+      document.removeEventListener('focusout', onFocusOut);
       if (headerRef.current) { headerRef.current.style.transform = ''; headerRef.current.style.width = ''; }
     };
   }, []);
@@ -384,6 +399,13 @@ export function App() {
     });
   }, [project?.root]);
   useLayoutEffect(() => {
+    const anchor = reviewScrollAnchor.current, area = documentArea.current;
+    reviewScrollAnchor.current = null;
+    if (!anchor || !area || !anchor.element.isConnected) return;
+    const delta = anchor.element.getBoundingClientRect().top - area.getBoundingClientRect().top - anchor.offset;
+    if (Math.abs(delta) > 1) area.scrollTop = Math.max(0, area.scrollTop + delta);
+  }, [reviewOpen, reviewOverlay]);
+  useLayoutEffect(() => {
     const anchor = languageAnchor.current, area = documentArea.current;
     languageAnchor.current = null;
     if (!anchor || !area) return;
@@ -419,6 +441,14 @@ export function App() {
     if (!project) return;
     const paragraphs = [...project.documents.ja.paragraphs, ...project.documents.en.paragraphs];
     setFlips(previous => Object.fromEntries(Object.entries(previous).filter(([id, entry]) => paragraphs.some(p => p.id === id && p.hash === entry.hash) && paragraphs.some(p => p.id === entry.targetId && p.hash === entry.targetHash))));
+    // Keep selection's paragraph hash in step after Sync/comment refreshes so read/flag toggles never silently stall.
+    setSelection(previous => {
+      if (!previous) return null;
+      const latest = project.documents[previous.source.language]?.paragraphs.find(p => p.id === previous.source.id);
+      if (!latest) return null;
+      if (latest.hash === previous.source.hash) return previous;
+      return selectParagraph(project, { language: previous.source.language, paragraphId: latest.id, quote: previous.quote, sentenceIndices: previous.selectedIndices });
+    });
   }, [project]);
 
   const choose = useCallback(async (request: SelectionRequest, focus?: boolean) => {
@@ -574,20 +604,23 @@ export function App() {
     if (current?.id !== event.pointerId) return;
     clearTimeout(current.timer); press.current = undefined;
     if (current.fired) { tapHandled.current = performance.now(); window.getSelection()?.removeAllRanges(); return; }
-    if (event.type !== 'pointerup' || Math.hypot(event.clientX - current.x, event.clientY - current.y) > 10) return;
+    if (event.type !== 'pointerup' || Math.hypot(event.clientX - current.x, event.clientY - current.y) > 18) return;
     const request = sentenceRequest(event.target as Element);
     const key = request && `${request.paragraphId}|${request.sentenceIndices!.join(',')}`, now = performance.now(), last = lastTap.current;
     lastTap.current = key ? { key, time: now } : undefined;
-    const selected = selection && `${selection.source.id}|${(selection.selectedIndices ?? selection.sentences.flatMap(match => match.sourceIndices)).join(',')}`;
-    if (key && readingMode && mode !== 'tex' && last?.key === key && now - last.time < 450 && selected === key) {
+    if (key && readingMode && mode !== 'tex' && last?.key === key && now - last.time < 450) {
+      const selected = selection && `${selection.source.id}|${(selection.selectedIndices ?? selection.sentences.flatMap(match => match.sourceIndices)).join(',')}`;
+      const target = selected === key && selection ? selection : project && request ? selectParagraph(project, request) : null;
+      if (!target) return;
+      if (target !== selection) setSelection(target);
       lastTap.current = undefined; tapHandled.current = now;
-      toggleSelectedRead();
+      toggleSelectedRead(target);
     }
   }
 
-  function selectedPositions() {
-    const selected = selection?.selectedIndices ?? selection?.sentences.flatMap(match => match.sourceIndices) ?? [];
-    return navigation.flatMap((item, index) => item.paragraph.id === selection?.source.id && selected.includes(item.index) ? [index] : []);
+  function selectedPositions(base: SelectionResult | null = selection) {
+    const selected = base?.selectedIndices ?? base?.sentences.flatMap(match => match.sourceIndices) ?? [];
+    return navigation.flatMap((item, index) => item.paragraph.id === base?.source.id && selected.includes(item.index) ? [index] : []);
   }
   async function showSentence(item: typeof navigation[number], indices: number[], flip: boolean, direction: number, quote = item.quote) {
     const result = await choose({ language, paragraphId: item.paragraph.id, sentenceIndices: indices, quote, interaction: flip ? 'flip' : undefined }, false);
@@ -606,18 +639,18 @@ export function App() {
     }
     return true;
   }
-  async function navigateSentence(direction: number, flip = false) {
+  async function navigateSentence(direction: number, flip = false, base: SelectionResult | null = selection) {
     window.getSelection()?.removeAllRanges();
     if (!navigation.length) return;
-    const selected = selection?.selectedIndices ?? selection?.sentences.flatMap(match => match.sourceIndices) ?? [];
-    const positions = selectedPositions();
+    const selected = base?.selectedIndices ?? base?.sentences.flatMap(match => match.sourceIndices) ?? [];
+    const positions = selectedPositions(base);
     let position = direction > 0 ? positions.at(-1) : positions[0];
     if (position === undefined) {
       const visible = navigation.findIndex(item => { const node = document.getElementById(item.paragraph.id); return node && node.getBoundingClientRect().bottom >= (documentArea.current?.getBoundingClientRect().top ?? 0); });
       position = Math.max(0, visible);
     } else if (direction) position = Math.max(0, Math.min(navigation.length - 1, position + direction));
     const item = navigation[position];
-    const indices = flip && selection?.source.id === item.paragraph.id && selected.length ? selected : [item.index];
+    const indices = flip && base?.source.id === item.paragraph.id && selected.length ? selected : [item.index];
     await showSentence(item, indices, flip, direction);
   }
   /** Clearing the last flag is rewarded like finishing a chapter. */
@@ -695,11 +728,11 @@ export function App() {
     else if (flagged !== undefined && mode === 'pdf' && pdf) setNotice(flagged ? 'あとで確認に追加しました。フラグは本文で表示されます。' : 'フラグを外しました');
   }
   /** Read and move on, as Space does; a read sentence goes back to unread, as Shift+Space does. */
-  function toggleSelectedRead() {
+  function toggleSelectedRead(target: SelectionResult | null = selection) {
     window.getSelection()?.removeAllRanges();
-    if (!selection) return;
-    if (reading.isRead(selection)) { const paragraphId = reading.markUnread(selection); if (paragraphId) cancelParagraphPulse(paragraphId); }
-    else if (markSentenceRead(selection)) void navigateSentence(1);
+    if (!target) return;
+    if (reading.isRead(target)) { const paragraphId = reading.markUnread(target); if (paragraphId) cancelParagraphPulse(paragraphId); }
+    else if (markSentenceRead(target)) void navigateSentence(1, false, target);
   }
 
   function onDocumentKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
@@ -778,7 +811,7 @@ export function App() {
       scheduleViewSave();
       setProject(p);
       setNotice(`${names[selected.source.language]}の TeX にコメントを保存しました`);
-      if (reviewTemporary.current) { reviewTemporary.current = false; setReviewOpen(false); }
+      if (reviewTemporary.current) { reviewTemporary.current = false; setReviewOverlay(false); setReviewOpen(false); }
       if (draftUnchanged && sequence.current === selectionSequence && !document.querySelector('[role="dialog"]')) {
         focusDocument();
         afterSave.current = inSweep ? 'flag' : 'next';
@@ -987,7 +1020,7 @@ export function App() {
             <button aria-label="次の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(1)}><ChevronDown size={18} /></button>
             <span className="touch-divider" />
             <button aria-label="反転" disabled={!selection || !!busy} onClick={() => void navigateSentence(0, true)}><Repeat2 size={17} /><span>反転</span></button>
-            {readingMode && mode !== 'tex' && <button aria-label={selection && reading.isRead(selection) ? '未読に戻す' : '既読にして次へ'} disabled={!selection || !!busy} aria-pressed={!!selection && !!reading.isRead(selection)} onClick={toggleSelectedRead}>
+            {readingMode && mode !== 'tex' && <button aria-label={selection && reading.isRead(selection) ? '未読に戻す' : '既読にして次へ'} disabled={!selection || !!busy} aria-pressed={!!selection && !!reading.isRead(selection)} onClick={() => toggleSelectedRead()}>
               {selection && reading.isRead(selection) ? <><CircleDashed size={17} /><span>未読に戻す</span></> : <><CircleCheck size={17} /><span>既読にして次へ</span></>}</button>}
             <button aria-label={selection && reviewMarks.isFlagged(selection) ? 'フラグを外す' : 'フラグ'} disabled={!selection || !!busy} aria-pressed={!!selection && reviewMarks.isFlagged(selection)} onClick={toggleSelectedFlag}><Flag size={16} /><span>{selection && reviewMarks.isFlagged(selection) ? 'フラグを外す' : 'フラグ'}</span></button>
             <button aria-label="コメント" disabled={!selection} onClick={focusComment}><MessageSquare size={16} /><span>コメント</span></button>
@@ -1035,7 +1068,19 @@ export function App() {
       </div>}
       <div className="header-actions">
         {touch && project && !phone && <button className="icon-button" title="原稿内を検索" aria-label="原稿内を検索" onClick={() => setFind(value => value + 1)}><Search size={16} /></button>}
-        {tablet && project && <button className="icon-button" title={reviewOpen ? '対訳とコメントの欄を閉じる' : '対訳とコメントの欄を開く'} aria-label={reviewOpen ? '対訳とコメントの欄を閉じる' : '対訳とコメントの欄を開く'} aria-pressed={reviewOpen} onClick={() => { reviewTemporary.current = false; setReviewOpen(open => !open); }}>{reviewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>}
+        {tablet && project && <button className="icon-button" title={reviewOpen ? '対訳とコメントの欄を閉じる' : '対訳とコメントの欄を開く'} aria-label={reviewOpen ? '対訳とコメントの欄を閉じる' : '対訳とコメントの欄を開く'} aria-pressed={reviewOpen} onClick={() => {
+          const area = documentArea.current;
+          if (area) {
+            const box = area.getBoundingClientRect();
+            const selected = area.querySelector('.sentence-selected');
+            const selectedRect = selected?.getBoundingClientRect();
+            const target = selected && selectedRect && selectedRect.bottom > box.top && selectedRect.top < box.bottom
+              ? selected
+              : [...area.querySelectorAll('.paragraph-group')].find(group => group.getBoundingClientRect().bottom > box.top)?.querySelector('[data-paragraph]');
+            if (target) reviewScrollAnchor.current = { element: target, offset: target.getBoundingClientRect().top - box.top };
+          }
+          reviewTemporary.current = false; setReviewOverlay(false); setReviewOpen(open => !open);
+        }}>{reviewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>}
         {phone && <div className="phone-menu-anchor"><button className="icon-button phone-menu-button" aria-label="メニュー" aria-expanded={phoneMenu} onClick={() => setPhoneMenu(open => !open)}><MoreHorizontal size={18} /></button>
           {phoneMenu && <div className="phone-menu" role="menu">
             {project && <button role="menuitem" onClick={() => { setPhoneMenu(false); setFind(value => value + 1); }}><Search size={15} />原稿内を検索</button>}
@@ -1094,7 +1139,7 @@ export function App() {
       <div className="welcome-example"><div className="example-label"><span>日本語原稿</span><span>{touch ? 'タップで選択 · 下のボタンで反転' : '左クリックで選択 · 右クリックで反転'}</span></div><p>本研究では、<mark>境界条件が計算結果に与える影響</mark>を調べた。</p><div className="example-translation"><Languages size={17} /><div><small>ENGLISH · 対応する文章</small><p>We examine the effect of boundary conditions on the simulation results.</p></div></div><div className="example-foot"><MessageSquare size={14} />コメントは、いま読んでいる言語の TeX 原稿に。</div></div>
       <button className="quiet" onClick={() => setShowUpdates(true)}><Settings size={14} />設定と更新</button><div className="welcome-bottom"><span>01 <strong>TeX をレンダリング</strong></span><span>02 <strong>{touch ? 'タップして対訳を確認' : '右クリックで対訳を確認'}</strong></span><span>03 <strong>添削して Git へ</strong></span></div>
     </main> : <>
-      <main className={`workspace${outlineOpen ? ' outline-open' : ''}${tablet && !reviewOpen ? ' review-closed' : ''}`}>
+      <main className={`workspace${outlineOpen ? ' outline-open' : ''}${tablet && !reviewOpen ? ' review-closed' : ''}${tablet && reviewOpen && reviewOverlay ? ' review-overlay' : ''}`}>
         <aside className="sidebar" onClick={event => { if ((event.target as Element).closest('.outline button')) setOutlineOpen(false); }}>
           <div className="sidebar-label">
             MANUSCRIPT
@@ -1155,7 +1200,7 @@ export function App() {
         <aside className="review-panel" data-sheet={phone ? sheet : undefined} onFocus={event => {
           if (!(event.target as Element).matches('textarea')) return;
           if (phone) setSheet('compose');
-          if (tablet && !reviewOpen) { reviewTemporary.current = true; setReviewOpen(true); }
+          if (tablet && !reviewOpen) { reviewTemporary.current = true; setReviewOverlay(true); setReviewOpen(true); }
         }}>
           {phone && <div className="sheet-top">
             <button className="sheet-handle" aria-label={sheet === 'peek' ? '対訳とコメントを広げる' : '小さくする'} aria-expanded={sheet !== 'peek'} onClick={() => { if (sheet !== 'peek') (document.activeElement as HTMLElement | null)?.blur(); setSheet(sheet === 'peek' ? 'full' : 'peek'); }}><span /></button>

@@ -163,6 +163,7 @@ try {
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflow), 'hidden');
   assert.equal(await page.locator('.app').evaluate(node => getComputedStyle(node).position), 'fixed');
   assert.equal(await page.locator('.app-header').evaluate(node => Math.round(node.getBoundingClientRect().top)), 0);
+  assert.equal(await page.locator('.app-header').evaluate(node => getComputedStyle(node).touchAction), 'none');
   // Find bar input stays >= 16px (preventing iPadOS auto-zoom) and searches without stalling.
   await page.getByRole('button', { name: '原稿内を検索' }).tap();
   const findInput = page.getByLabel('検索する文字');
@@ -201,12 +202,20 @@ try {
   assert.equal(await sentence(0).evaluate(node => node.classList.contains('sentence-unread')), false);
   await toolbar.getByRole('button', { name: 'フラグ', exact: true }).tap();
   await sentence(1).and(page.locator('.sentence-flagged')).waitFor();
-  // The panel starts closed, leaving the manuscript the whole width; the comment button opens it until saved.
+  // The panel starts closed, leaving the manuscript the whole width; the comment button overlays it without shifting prose.
   const workspace = page.locator('.workspace');
   assert.ok(await workspace.evaluate(node => node.classList.contains('review-closed')));
+  const paperBefore = await page.locator('.paper').boundingBox();
+  const sentenceBefore = await sentence(1).boundingBox();
   await toolbar.getByRole('button', { name: 'コメント' }).tap();
   const composer = page.getByLabel('添削コメント', { exact: true });
   await page.waitForFunction(() => !document.querySelector('.workspace.review-closed'));
+  const paperAfter = await page.locator('.paper').boundingBox();
+  const sentenceAfter = await sentence(1).boundingBox();
+  assert.equal(Math.round(paperAfter.x), Math.round(paperBefore.x));
+  assert.equal(Math.round(paperAfter.width), Math.round(paperBefore.width));
+  assert.equal(Math.round(sentenceAfter.y), Math.round(sentenceBefore.y));
+  assert.ok(await composer.evaluate(node => parseFloat(getComputedStyle(node).fontSize) >= 16));
   await composer.fill('目的を先に述べてください。');
   await page.getByRole('button', { name: 'コメントを追加', exact: true }).tap();
   await sentence(1).and(page.locator('.sentence-commented')).waitFor();
@@ -249,6 +258,13 @@ try {
   await context.setOffline(false);
   await sync.tap();
   await page.getByText('同期しました', { exact: true }).waitFor();
+  // Right after Sync (when selection was cleared), double-tapping a sentence still toggles read/unread immediately.
+  const firstUnreadBefore = await sentence(0).evaluate(node => node.classList.contains('sentence-unread'));
+  await sentence(0).tap(); await sentence(0).tap();
+  await page.waitForFunction(before => document.querySelector('[data-paragraph] [data-sentence="0"]')?.classList.contains('sentence-unread') !== before, firstUnreadBefore);
+  await page.waitForTimeout(500);
+  await sentence(0).tap(); await sentence(0).tap();
+  await page.waitForFunction(before => document.querySelector('[data-paragraph] [data-sentence="0"]')?.classList.contains('sentence-unread') === before, firstUnreadBefore);
   const abstract = fake.read('manuscript/sections/abstract.tex');
   assert.ok(abstract.includes('%> 目的を先に述べてください。') && abstract.includes('%> 圏外で書いたコメント。'), abstract);
   assert.ok(fake.read('manuscript/sections/introduction.tex').includes('% coauthor note'));
