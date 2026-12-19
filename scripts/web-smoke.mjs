@@ -164,6 +164,10 @@ try {
   assert.equal(await page.locator('.app').evaluate(node => getComputedStyle(node).position), 'fixed');
   assert.equal(await page.locator('.app-header').evaluate(node => Math.round(node.getBoundingClientRect().top)), 0);
   assert.equal(await page.locator('.app-header').evaluate(node => getComputedStyle(node).touchAction), 'none');
+  assert.equal(await page.locator('.header-project .repo-name').isVisible(), true);
+  assert.equal(await page.locator('.header-project .path-dot').isVisible(), false);
+  assert.equal(await page.locator('.header-project .branch-name').isVisible(), false);
+  assert.equal(await page.locator('.header-project .git-distance').isVisible(), false);
   // Apple Pencil taps on header buttons emit sub-pixel touchmove jitter and must still switch JA/EN without losing click.
   const enBtn = page.getByRole('button', { name: 'EN English' }), jaBtn = page.getByRole('button', { name: 'JA 日本語' });
   const touchMoveBlocked = await enBtn.evaluate(node => {
@@ -199,9 +203,14 @@ try {
   assert.ok(await findInput.evaluate(node => parseFloat(getComputedStyle(node).fontSize) >= 16));
   await findInput.fill('境界');
   await page.locator('.find-count').filter({ hasText: /^1\/\d+$/ }).waitFor();
+  await page.locator('.find-highlight-current').first().waitFor();
+  assert.ok(await page.locator('.find-highlight').count() >= 2);
+  await page.screenshot({ path: 'artifacts/web-ipad-find.png' });
   await findInput.fill('粒子');
   await page.locator('.find-count').filter({ hasText: /^1\/\d+$/ }).waitFor();
+  await page.locator('.find-highlight-current').first().waitFor();
   await page.getByRole('button', { name: '検索を閉じる' }).tap();
+  assert.equal(await page.locator('.find-highlight').count(), 0);
   await page.locator('.document-scroll').evaluate(node => { node.scrollTop = 0; });
   // Even if a stray selection lands on the toolbar, it is cleared and tapping the manuscript still works.
   await page.evaluate(() => {
@@ -252,6 +261,10 @@ try {
   await page.waitForFunction(() => !!document.querySelector('.workspace.review-closed'));
   await page.getByRole('button', { name: '対訳とコメントの欄を開く' }).tap();
   await page.locator('.review-panel .review-tabs').waitFor();
+  assert.ok(await workspace.evaluate(node => node.classList.contains('review-overlay')));
+  const paperDocked = await page.locator('.paper').boundingBox();
+  assert.equal(Math.round(paperDocked.x), Math.round(paperBefore.x));
+  assert.equal(Math.round(paperDocked.width), Math.round(paperBefore.width));
   await page.getByRole('button', { name: '対訳とコメントの欄を閉じる' }).tap();
   await page.waitForFunction(() => !!document.querySelector('.workspace.review-closed'));
   const sync = page.locator('.header-actions').getByRole('button', { name: /^Sync/ });
@@ -286,6 +299,7 @@ try {
   fake.push('manuscript/sections/introduction.tex', `${fake.read('manuscript/sections/introduction.tex')}\n% coauthor note\n`, 'coauthor: note');
   online = true;
   await context.setOffline(false);
+  await page.waitForFunction(() => navigator.onLine);
   await sync.tap();
   await page.getByText('同期しました', { exact: true }).waitFor();
   // Right after Sync (when selection was cleared), double-tapping a sentence still toggles read/unread immediately.
@@ -328,7 +342,7 @@ try {
     await page.getByRole('button', { name: '論文プロジェクトを切り替え' }).tap();
     await page.locator('.branch-choice').filter({ hasText: name }).tap();
     await page.getByText(`${name} に切り替えました`, { exact: true }).waitFor();
-    assert.equal(await page.locator('.header-project .branch-name').innerText(), name);
+    assert.equal(await page.locator('.header-project .branch-name').textContent(), name);
   };
   await switchTo('trial');
   await page.locator('[data-paragraph]').filter({ hasText: '試しの書き出し' }).first().waitFor();

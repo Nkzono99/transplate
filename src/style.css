@@ -295,6 +295,9 @@
 .find-bar .icon-button{width:24px;height:24px}
 .find-track{position:absolute;right:0;width:10px;z-index:15;pointer-events:none}
 .find-track>span{position:absolute;right:1px;width:8px;height:2px;margin-top:-1px;background:#e8b500;border-radius:1px}
+.find-highlights{position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;z-index:2}
+.find-highlight{position:absolute;background:rgba(255,214,0,.42);border-radius:2px;pointer-events:none}
+.find-highlight-current{background:rgba(255,142,20,.56);box-shadow:0 0 0 1px rgba(217,104,0,.65)}
 ::highlight(find-match){background-color:#ffe36e;color:#1c1c1c}
 ::highlight(find-current){background-color:#ff9632;color:#1c1c1c}
 .textLayer *::highlight(find-match){background-color:color-mix(in srgb,#ffd400 45%,transparent);color:transparent}
@@ -359,11 +362,13 @@ html.touch-locked,html.touch-locked body{height:100%;overflow:hidden;overscroll-
 .is-touch{position:fixed;inset:0;height:auto;touch-action:manipulation;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .is-touch .find-bar input{font-size:16px;width:220px}
 .is-touch .app-header{position:relative;z-index:35;transform-origin:0 0;will-change:transform;touch-action:none}
+.is-touch .header-project{gap:6px}
+.is-touch .header-project .path-dot,.is-touch .header-project .slash,.is-touch .header-project svg:not(:last-child),.is-touch .header-project .branch-name,.is-touch .header-project .git-distance{display:none}
 .is-touch .project-menu{touch-action:pan-y}
 .is-touch .document-footer{touch-action:none}
 .is-touch .touch-toolbar{touch-action:pan-x}
 .is-touch .document-scroll,.is-touch .sidebar,.is-touch .outline,.is-touch .review-context,.is-touch .comments-content{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
-.is-touch .document-scroll{padding-bottom:96px}
+.is-touch .document-scroll{position:relative;padding-bottom:96px}
 /* touch-action stops at a scroll container, so the manuscript needs its own to keep Safari from taking double taps as zoom. */
 .is-touch .document-scroll,.is-touch .paper,.is-touch .pdf-stack,.is-touch .display-math,.is-touch .tex-table-scroll{touch-action:manipulation}
 .is-touch .paper{-webkit-touch-callout:none;box-shadow:none;border:1px solid var(--theme-border)}
@@ -462,9 +467,9 @@ html.touch-locked,html.touch-locked body{height:100%;overflow:hidden;overscroll-
   .is-phone .welcome-example,.is-phone .welcome-bottom{display:none}
 }
 
-/* iPad: the review panel can be closed so the manuscript takes the whole width. Closed, it stays in the page
-   (invisible) so the comment button can still focus its input and open it within the tap.
-   When opened temporarily to write a comment, it overlays the right edge so the manuscript does not shift. */
+/* iPad: the review panel always overlays the right edge when open so opening it (either for a comment or from the
+   top bar) never shifts the manuscript. Closed, it stays in the page (invisible) so the comment button can still focus
+   its input and open it within the tap. */
 .is-touch .workspace{position:relative}
 .is-touch .workspace.review-closed,.is-touch .workspace.review-overlay{grid-template-columns:221px minmax(0,1fr)}
 .is-touch .workspace.review-closed>.review-panel{position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none;-webkit-user-select:none;user-select:none}

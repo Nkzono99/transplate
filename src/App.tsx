@@ -157,10 +157,8 @@ export function App() {
   /** iPad: the translation and comment panel is closed by default, leaving the manuscript the whole width. */
   const tablet = touch && !phone;
   const [reviewOpen, setReviewOpen] = useState(() => (localStorage.getItem('transplate.reviewPanel') ?? (touch ? 'closed' : 'open')) === 'open');
-  /** Opened only to write a comment; floats over the right edge on iPad and closes once saved. */
-  const [reviewOverlay, setReviewOverlay] = useState(false);
+  /** Opened only to write a comment; closes again once the comment is saved. */
   const reviewTemporary = useRef(false);
-  const reviewScrollAnchor = useRef<{ element: Element; offset: number } | null>(null);
   const tabletRef = useRef(tablet); tabletRef.current = tablet;
   const reviewOpenRef = useRef(reviewOpen); reviewOpenRef.current = reviewOpen;
   const focusDocument = useCallback(() => {
@@ -170,7 +168,7 @@ export function App() {
   const focusComment = useCallback(() => {
     // Focus inside the tap itself, so iOS opens the keyboard; the sheet grows when the input gains focus.
     if (phoneRef.current) setSheet('compose');
-    if (tabletRef.current && !reviewOpenRef.current) { reviewTemporary.current = true; setReviewOverlay(true); setReviewOpen(true); }
+    if (tabletRef.current && !reviewOpenRef.current) { reviewTemporary.current = true; setReviewOpen(true); }
     const input = selectionInput.current;
     if (input) {
       input.focus({ preventScroll: true });
@@ -456,13 +454,6 @@ export function App() {
       } else area.scrollTop = scroll.top;
     });
   }, [project?.root]);
-  useLayoutEffect(() => {
-    const anchor = reviewScrollAnchor.current, area = documentArea.current;
-    reviewScrollAnchor.current = null;
-    if (!anchor || !area || !anchor.element.isConnected) return;
-    const delta = anchor.element.getBoundingClientRect().top - area.getBoundingClientRect().top - anchor.offset;
-    if (Math.abs(delta) > 1) area.scrollTop = Math.max(0, area.scrollTop + delta);
-  }, [reviewOpen, reviewOverlay]);
   useLayoutEffect(() => {
     const anchor = languageAnchor.current, area = documentArea.current;
     languageAnchor.current = null;
@@ -869,7 +860,7 @@ export function App() {
       scheduleViewSave();
       setProject(p);
       setNotice(`${names[selected.source.language]}の TeX にコメントを保存しました`);
-      if (reviewTemporary.current) { reviewTemporary.current = false; setReviewOverlay(false); setReviewOpen(false); }
+      if (reviewTemporary.current) { reviewTemporary.current = false; setReviewOpen(false); }
       if (draftUnchanged && sequence.current === selectionSequence && !document.querySelector('[role="dialog"]')) {
         focusDocument();
         afterSave.current = inSweep ? 'flag' : 'next';
@@ -1127,17 +1118,7 @@ export function App() {
       <div className="header-actions">
         {touch && project && !phone && <button className="icon-button" title="原稿内を検索" aria-label="原稿内を検索" onClick={() => setFind(value => value + 1)}><Search size={16} /></button>}
         {tablet && project && <button className="icon-button" title={reviewOpen ? '対訳とコメントの欄を閉じる' : '対訳とコメントの欄を開く'} aria-label={reviewOpen ? '対訳とコメントの欄を閉じる' : '対訳とコメントの欄を開く'} aria-pressed={reviewOpen} onClick={() => {
-          const area = documentArea.current;
-          if (area) {
-            const box = area.getBoundingClientRect();
-            const selected = area.querySelector('.sentence-selected');
-            const selectedRect = selected?.getBoundingClientRect();
-            const target = selected && selectedRect && selectedRect.bottom > box.top && selectedRect.top < box.bottom
-              ? selected
-              : [...area.querySelectorAll('.paragraph-group')].find(group => group.getBoundingClientRect().bottom > box.top)?.querySelector('[data-paragraph]');
-            if (target) reviewScrollAnchor.current = { element: target, offset: target.getBoundingClientRect().top - box.top };
-          }
-          reviewTemporary.current = false; setReviewOverlay(false); setReviewOpen(open => !open);
+          reviewTemporary.current = false; setReviewOpen(open => !open);
         }}>{reviewOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>}
         {phone && <div className="phone-menu-anchor"><button className="icon-button phone-menu-button" aria-label="メニュー" aria-expanded={phoneMenu} onClick={() => setPhoneMenu(open => !open)}><MoreHorizontal size={18} /></button>
           {phoneMenu && <div className="phone-menu" role="menu">
@@ -1197,7 +1178,7 @@ export function App() {
       <div className="welcome-example"><div className="example-label"><span>日本語原稿</span><span>{touch ? 'タップで選択 · 下のボタンで反転' : '左クリックで選択 · 右クリックで反転'}</span></div><p>本研究では、<mark>境界条件が計算結果に与える影響</mark>を調べた。</p><div className="example-translation"><Languages size={17} /><div><small>ENGLISH · 対応する文章</small><p>We examine the effect of boundary conditions on the simulation results.</p></div></div><div className="example-foot"><MessageSquare size={14} />コメントは、いま読んでいる言語の TeX 原稿に。</div></div>
       <button className="quiet" onClick={() => setShowUpdates(true)}><Settings size={14} />設定と更新</button><div className="welcome-bottom"><span>01 <strong>TeX をレンダリング</strong></span><span>02 <strong>{touch ? 'タップして対訳を確認' : '右クリックで対訳を確認'}</strong></span><span>03 <strong>添削して Git へ</strong></span></div>
     </main> : <>
-      <main className={`workspace${outlineOpen ? ' outline-open' : ''}${tablet && !reviewOpen ? ' review-closed' : ''}${tablet && reviewOpen && reviewOverlay ? ' review-overlay' : ''}`}>
+      <main className={`workspace${outlineOpen ? ' outline-open' : ''}${tablet ? (reviewOpen ? ' review-overlay' : ' review-closed') : ''}`}>
         <aside className="sidebar" onClick={event => { if ((event.target as Element).closest('.outline button')) setOutlineOpen(false); }}>
           <div className="sidebar-label">
             MANUSCRIPT
@@ -1258,7 +1239,7 @@ export function App() {
         <aside className="review-panel" data-sheet={phone ? sheet : undefined} onFocus={event => {
           if (!(event.target as Element).matches('textarea')) return;
           if (phone) setSheet('compose');
-          if (tablet && !reviewOpen) { reviewTemporary.current = true; setReviewOverlay(true); setReviewOpen(true); }
+          if (tablet && !reviewOpen) { reviewTemporary.current = true; setReviewOpen(true); }
         }}>
           {phone && <div className="sheet-top">
             <button className="sheet-handle" aria-label={sheet === 'peek' ? '対訳とコメントを広げる' : '小さくする'} aria-expanded={sheet !== 'peek'} onClick={() => { if (sheet !== 'peek') (document.activeElement as HTMLElement | null)?.blur(); setSheet(sheet === 'peek' ? 'full' : 'peek'); }}><span /></button>
