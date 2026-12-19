@@ -142,6 +142,8 @@ export interface UpdateState {
   percent?: number;
   checkedAt?: number;
   message?: string;
+  /** Web version: whether the service worker has cached the app for offline startup. */
+  offlineReady?: boolean;
 }
 export interface DesktopAPI {
   /** 'web' is the iPad/browser version: GitHub instead of folders, no TeX build, no update installer. */

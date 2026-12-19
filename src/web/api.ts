@@ -10,12 +10,19 @@ import { diffPatch } from 'node-diff3';
 const service = new ProjectService();
 const lastKey = 'transplate.webProject';
 const version = import.meta.env.VITE_APP_VERSION ?? '';
-let update: UpdateState = { version, background: false, phase: 'unsupported' };
+let update: UpdateState = { version, background: false, phase: 'unsupported', offlineReady: false };
 const updateListeners = new Set<(state: UpdateState) => void>();
+function emitUpdate() { for (const listener of updateListeners) listener(update); }
 /** The service worker has cached a new version; it is used once the page loads again. */
 export function updateReady(availableVersion?: string) {
-  update = { ...update, phase: 'downloaded', availableVersion };
-  for (const listener of updateListeners) listener(update);
+  update = { ...update, phase: 'downloaded', availableVersion, offlineReady: true };
+  emitUpdate();
+}
+/** The service worker is active, so the app itself can open offline. */
+export function setOfflineReady(ready: boolean) {
+  if (update.offlineReady === ready) return;
+  update = { ...update, offlineReady: ready };
+  emitUpdate();
 }
 const noop = () => () => {};
 

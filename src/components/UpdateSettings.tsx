@@ -117,6 +117,7 @@ export function UpdateSettings({ state, close, prepare, busy, focusCommentOnSele
     const hidden = new Set(['update-background', 'push-after-commit', 'sync-rebase']);
     items.splice(0, items.length, ...items.filter(item => !hidden.has(item.id)).map(item => item.id !== 'update-status' ? item : { ...item,
       control: <div className="update-status" role="status"><p className="update-version">Transplate <strong>{state?.version ?? '…'}</strong><span>iPad・ブラウザ版</span></p>
+        <strong>{state?.offlineReady ? 'オフライン利用の準備完了（ネットがなくても開けます）' : 'オフライン利用の準備中…（通常タブまたはホーム画面からオンラインで一度開くと保存されます）'}</strong>
         <p>新しい版は、電波のあるときに裏で読み込み、画面上部でお知らせします。再読み込みすると切り替わります。原稿とコメントはこの端末に保存しています。</p>
         {state?.phase === 'downloaded' && <div className="update-actions"><button className="button-green" disabled={busy} onClick={() => { prepare(); void api!.installUpdate(); }}><Check size={14} />再読み込みして更新{state.availableVersion ? `（${state.availableVersion}）` : ''}</button></div>}</div> }));
   }

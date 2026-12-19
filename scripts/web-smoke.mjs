@@ -210,6 +210,15 @@ try {
 
   // Offline: the app and the manuscript open from the device, and comments can still be written.
   await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active);
+  // Keep the install precache slim so iPadOS installs quickly without failing on 200+ PDF assets.
+  const coreCount = await page.evaluate(async () => {
+    const key = (await caches.keys()).find(name => /^transplate-\d/.test(name));
+    return key ? (await (await caches.open(key)).keys()).length : 0;
+  });
+  assert.ok(coreCount > 5 && coreCount < 60, `unexpected core precache size: ${coreCount}`);
+  await page.getByRole('button', { name: '設定と更新' }).tap();
+  await page.getByText('オフライン利用の準備完了').waitFor();
+  await page.getByRole('button', { name: '設定を閉じる' }).tap();
   online = false;
   await context.setOffline(true);
   await page.reload();

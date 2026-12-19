@@ -44,35 +44,81 @@ function installable(): Plugin {
         icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icon-512.png', sizes: '512x512', type: 'image/png' }],
       }, null, 2) });
       // PDF.js reads character maps, standard fonts and its image decoders from here (see pdf-runtime.ts).
-      const pdfAssets: string[] = [];
+      const pdfPrefetch: string[] = [];
       for (const folder of ['cmaps', 'standard_fonts', 'wasm']) for (const name of readdirSync(local(`./node_modules/pdfjs-dist/${folder}`))) {
         const fileName = `pdf-assets/${folder}/${name}`;
         this.emitFile({ type: 'asset', fileName, source: readFileSync(local(`./node_modules/pdfjs-dist/${folder}/${name}`)) });
-        pdfAssets.push(`./${fileName}`);
+        // Background-warm only practical PDF assets (skip LICENSE files and rare legacy cmaps; those are cached on demand).
+        if (!/^LICENSE/i.test(name) && (folder !== 'cmaps' || /^(?:Adobe-Japan1|UniJIS|90ms|H\.bcmap|V\.bcmap|RKSJ)/i.test(name))) {
+          pdfPrefetch.push(`./${fileName}`);
+        }
       }
       this.emitFile({ type: 'asset', fileName: 'pdf-assets/LICENSE', source: readFileSync(local('./node_modules/pdfjs-dist/LICENSE')) });
-      const files = ['./', ...Object.keys(bundle).map(name => `./${name}`), ...pdfAssets, './icon-180.png', './icon-192.png', './icon-512.png', './manifest.webmanifest'];
+      // Keep the install precache small (HTML, JS, CSS, WOFF2 fonts, icons) so iPadOS installs quickly and reliably.
+      // Legacy .ttf/.woff fonts and PDF assets are cached on demand and in a shared cache across app updates.
+      const coreFiles = [
+        './',
+        ...Object.keys(bundle).filter(name => !/\.(?:ttf|woff)$/i.test(name)).map(name => `./${name}`),
+        './icon-180.png', './icon-192.png', './icon-512.png', './manifest.webmanifest',
+      ];
       const cache = `transplate-${version}-${Date.now().toString(36)}`;
       this.emitFile({ type: 'asset', fileName: 'sw.js', source: `const CACHE = ${JSON.stringify(cache)};
-const FILES = ${JSON.stringify([...new Set(files)])};
+const PDF_CACHE = 'transplate-pdf-assets-v1';
+const FILES = ${JSON.stringify([...new Set(coreFiles)])};
+const PDF_PREFETCH = ${JSON.stringify([...new Set(pdfPrefetch)])};
 self.addEventListener('install', event => { event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)).then(() => self.skipWaiting())); });
 // A page opened before an update still loads its own chunks lazily, so the previous version's cache is kept.
 const stamp = key => parseInt(key.slice(key.lastIndexOf('-') + 1), 36) || 0;
-self.addEventListener('activate', event => { event.waitUntil(caches.keys().then(keys => {
-  const previous = keys.filter(key => key !== CACHE && key.startsWith('transplate-')).sort((a, b) => stamp(b) - stamp(a))[0];
-  return Promise.all(keys.filter(key => key !== CACHE && key !== previous).map(key => caches.delete(key)));
-}).then(() => self.clients.claim())); });
+async function warmPdfAssets() {
+  const cache = await caches.open(PDF_CACHE);
+  const queue = PDF_PREFETCH.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const file = queue.shift();
+      if (!file) break;
+      try {
+        if (await cache.match(file)) continue;
+        const response = await fetch(file);
+        if (response.ok) await cache.put(file, response);
+      } catch {}
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+}
+self.addEventListener('activate', event => {
+  event.waitUntil(caches.keys().then(keys => {
+    const previous = keys.filter(key => key !== CACHE && key !== PDF_CACHE && key.startsWith('transplate-')).sort((a, b) => stamp(b) - stamp(a))[0];
+    return Promise.all(keys.filter(key => key !== CACHE && key !== PDF_CACHE && key !== previous).map(key => caches.delete(key)));
+  }).then(() => self.clients.claim()));
+  void warmPdfAssets().catch(() => {});
+});
+const ROOT = new URL('./', self.registration.scope).href;
 const OWN = new Set(FILES.map(file => new URL(file, self.registration.scope).href));
-const BUILT = ['assets/', 'pdf-assets/'].map(folder => new URL(folder, self.registration.scope).href);
-// This version's cache first: caches.match alone searches the oldest cache first, and served the previous
-// version's page after every update. The previous cache only answers for chunks a page opened before the update asks for.
-const match = request => caches.open(CACHE).then(cache => cache.match(request, { ignoreSearch: true })).then(hit => hit || caches.match(request, { ignoreSearch: true }));
+const ASSETS = new URL('assets/', self.registration.scope).href;
+const PDF_ASSETS = new URL('pdf-assets/', self.registration.scope).href;
+// This version's cache first, then shared PDF assets, then any previous version's cache for open tabs.
+const match = request => caches.open(CACHE).then(cache => cache.match(request, { ignoreSearch: true }))
+  .then(hit => hit || caches.open(PDF_CACHE).then(cache => cache.match(request, { ignoreSearch: true })))
+  .then(hit => hit || caches.match(request, { ignoreSearch: true }));
 // Only the app's own files are served from the cache; everything else goes to the network as usual.
 self.addEventListener('fetch', event => {
   const request = event.request, url = new URL(request.url);
   url.search = '';
-  if (request.method !== 'GET' || !(request.mode === 'navigate' || OWN.has(url.href) || BUILT.some(folder => url.href.startsWith(folder)))) return;
-  event.respondWith(match(request).then(hit => hit || fetch(request).catch(() => match('./'))));
+  if (request.method !== 'GET') return;
+  if (request.mode === 'navigate') {
+    event.respondWith(match(ROOT).then(hit => hit || fetch(request).catch(() => match(ROOT))));
+    return;
+  }
+  const isPdfAsset = url.href.startsWith(PDF_ASSETS);
+  if (!(OWN.has(url.href) || url.href.startsWith(ASSETS) || isPdfAsset)) return;
+  event.respondWith(match(request).then(hit => hit || fetch(request).then(response => {
+    if (response.ok) {
+      const copy = response.clone();
+      const target = isPdfAsset ? PDF_CACHE : CACHE;
+      void caches.open(target).then(cache => cache.put(request, copy)).catch(() => {});
+    }
+    return response;
+  })));
 });
 ` });
     },

@@ -1,7 +1,7 @@
 import './shims/globals';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { updateReady, webApi } from './api';
+import { setOfflineReady, updateReady, webApi } from './api';
 import 'katex/dist/katex.min.css';
 import '../theme.css';
 import '../style.css';
@@ -29,13 +29,23 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) void watchForUpdates()
  */
 async function watchForUpdates() {
   const updated = !!navigator.serviceWorker.controller;
+  if (updated) setOfflineReady(true);
   const registration = await navigator.serviceWorker.register('./sw.js').catch(() => undefined);
   if (!registration) return;
+  if (registration.active) setOfflineReady(true);
+  const track = (worker: ServiceWorker | null) => {
+    if (!worker) return;
+    if (worker.state === 'activated') { setOfflineReady(true); return; }
+    worker.addEventListener('statechange', () => { if (worker.state === 'activated') setOfflineReady(true); });
+  };
+  track(registration.installing ?? registration.waiting);
+  registration.addEventListener('updatefound', () => track(registration.installing));
   // The first install also takes control of the page; that is not a new version.
   if (updated) navigator.serviceWorker.addEventListener('controllerchange', async () => {
     const script = await fetch('./sw.js', { cache: 'no-store' }).then(response => response.text(), () => '');
     updateReady(/transplate-(\d+\.\d+\.\d+)-/.exec(script)?.[1]);
   }, { once: true });
+  else navigator.serviceWorker.addEventListener('controllerchange', () => setOfflineReady(true), { once: true });
   const check = () => { if (navigator.onLine) void registration.update().catch(() => {}); };
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
   setInterval(check, 60 * 60 * 1000);
