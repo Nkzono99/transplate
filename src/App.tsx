@@ -319,7 +319,7 @@ export function App() {
     if (!touch) return;
     document.documentElement.classList.add('touch-locked');
     const syncHeader = () => {
-      if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+      if (!editingText() && (window.scrollX || window.scrollY)) window.scrollTo(0, 0);
       const header = headerRef.current, vv = window.visualViewport;
       if (!header || !vv) return;
       const scale = vv.scale || 1;

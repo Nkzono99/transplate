@@ -355,8 +355,9 @@
 /* Touch (iPad): a toolbar stands in for keys and right-click; taps do not zoom.
    Keep UI chrome (especially the bottom toolbar) unselectable so a long press in the manuscript
    never lets Safari jump its selection onto buttons and trap the reader. */
-html.touch-locked,html.touch-locked body{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
-.is-touch{height:100%;height:100dvh;touch-action:manipulation;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html.touch-locked,html.touch-locked body{height:100%;overflow:hidden;overscroll-behavior:none}
+.is-touch{position:fixed;inset:0;height:auto;touch-action:manipulation;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.is-touch .find-bar input{font-size:16px;width:220px}
 .is-touch .app-header{position:relative;z-index:35;transform-origin:0 0;will-change:transform}
 .is-touch .document-scroll,.is-touch .sidebar,.is-touch .outline,.is-touch .review-context,.is-touch .comments-content{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .is-touch .document-scroll{padding-bottom:96px}

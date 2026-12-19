@@ -4,7 +4,7 @@ export interface SurfaceResource { bytes: number; dispose(): void }
 export class SurfaceCache<T extends SurfaceResource> {
   private entries = new Map<string, T>();
   private bytes = 0;
-  constructor(private budget = 24 * 1024 * 1024, private limit = 12) {}
+  constructor(private budget = 32 * 1024 * 1024, private limit = 20) {}
   take(key: string): T | undefined {
     const entry = this.entries.get(key);
     if (entry) { this.entries.delete(key); this.bytes -= entry.bytes; }

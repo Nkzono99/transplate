@@ -3,7 +3,7 @@ import type { FigureAsset } from './types';
 /** Bounded raw-file cache; visible components own their own decoded surfaces. */
 export class FigureCache {
   private entries = new Map<string, { promise: Promise<FigureAsset>; bytes: number; value?: FigureAsset }>();
-  constructor(private budget = 32 * 1024 * 1024, private limit = 24) {}
+  constructor(private budget = 48 * 1024 * 1024, private limit = 32) {}
   peek(key: string) { return this.entries.get(key)?.value; }
   get(key: string, load: () => Promise<FigureAsset>) {
     const cached = this.entries.get(key);

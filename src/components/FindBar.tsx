@@ -4,11 +4,43 @@ import { findInTexts } from '../shared/find';
 
 /** Text the reader does not see: MathML copies, controls, and the side of a flipped sentence that is hidden. */
 const hidden = '.katex-mathml,.paragraph-action,[aria-hidden="true"],.sentence[data-flipped="true"]:not([data-layout="figure"])>.sentence-original,.sentence[data-layout="figure"]>.sentence-translation';
+/** Painting thousands of Custom Highlight ranges stalls WebKit on iPad; highlight a window around the current match. */
+const maxHighlightRanges = 300;
+
+function customHighlights() {
+  return typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined' ? CSS.highlights : undefined;
+}
+
+function updateHighlights(ranges: Range[], currentIndex: number) {
+  const highlights = customHighlights();
+  if (!highlights) return;
+  if (!ranges.length) {
+    highlights.delete('find-match');
+    highlights.delete('find-current');
+    return;
+  }
+  if (ranges.length <= maxHighlightRanges) {
+    highlights.set('find-match', new Highlight(...ranges));
+  } else {
+    const center = Math.max(0, currentIndex);
+    const half = maxHighlightRanges >> 1;
+    const start = Math.max(0, Math.min(ranges.length - maxHighlightRanges, center - half));
+    highlights.set('find-match', new Highlight(...ranges.slice(start, start + maxHighlightRanges)));
+  }
+  const active = ranges[currentIndex];
+  if (active) highlights.set('find-current', new Highlight(active));
+  else highlights.delete('find-current');
+}
 
 function textNodes(root: HTMLElement) {
   const nodes: Text[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: node => node.nodeValue && !node.parentElement?.closest(hidden) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: node => {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        return (node as Element).matches(hidden) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+      }
+      return node.nodeValue ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    },
   });
   for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node as Text);
   return nodes;
@@ -32,6 +64,9 @@ export function FindBar({ scroller, focusRequest, onClose }: { scroller: RefObje
   const input = useRef<HTMLInputElement>(null);
   const ranges = useRef<Range[]>([]);
   const [query, setQuery] = useState('');
+  const [activeQuery, setActiveQuery] = useState('');
+  const composing = useRef(false);
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [state, setState] = useState({ count: 0, current: -1, marks: [] as number[] });
   const [track, setTrack] = useState({ top: 0, height: 0 });
   const current = useRef(-1);
@@ -40,26 +75,42 @@ export function FindBar({ scroller, focusRequest, onClose }: { scroller: RefObje
     const range = ranges.current[index], root = scroller.current;
     current.current = index;
     setState(previous => ({ ...previous, current: index }));
-    if (!range || !root) { CSS.highlights.delete('find-current'); return; }
-    CSS.highlights.set('find-current', new Highlight(range));
-    range.startContainer.parentElement?.scrollIntoView({ block: 'center', behavior: 'instant' });
-    const rect = range.getBoundingClientRect(), box = root.getBoundingClientRect();
-    if (rect.height) root.scrollTop += rect.top + rect.height / 2 - (box.top + root.clientHeight / 2);
+    updateHighlights(ranges.current, index);
+    if (!range || !root) return;
+    // Scroll only the manuscript container directly; scrollIntoView() shifts Safari's visual viewport and keyboard on iPad.
+    const box = root.getBoundingClientRect();
+    let rect = range.getBoundingClientRect();
+    if (!rect.height) {
+      const group = range.startContainer.parentElement?.closest('.paragraph-group,.pdf-page,h1') ?? range.startContainer.parentElement;
+      const groupRect = group?.getBoundingClientRect();
+      if (groupRect) {
+        root.scrollTop = Math.max(0, root.scrollTop + groupRect.top + groupRect.height / 2 - (box.top + root.clientHeight / 2));
+        rect = range.getBoundingClientRect();
+      }
+    }
+    if (rect.height) {
+      root.scrollTop = Math.max(0, root.scrollTop + rect.top + rect.height / 2 - (box.top + root.clientHeight / 2));
+    }
   }, [scroller]);
 
-  const search = useCallback((fresh: boolean) => {
+  const search = useCallback((fresh: boolean, term = activeQuery) => {
     const root = scroller.current;
     if (!root) return;
+    if (!term.trim()) {
+      ranges.current = [];
+      current.current = -1;
+      updateHighlights([], -1);
+      setState({ count: 0, current: -1, marks: [] });
+      return;
+    }
     const nodes = textNodes(root);
-    const matches = findInTexts(nodes.map(node => node.nodeValue!), query);
+    const matches = findInTexts(nodes.map(node => node.nodeValue!), term);
     ranges.current = matches.map(match => {
       const range = new Range();
       range.setStart(nodes[match.start[0]], match.start[1]);
       range.setEnd(nodes[match.end[0]], match.end[1]);
       return range;
     });
-    if (ranges.current.length) CSS.highlights.set('find-match', new Highlight(...ranges.current));
-    else CSS.highlights.delete('find-match');
     const marks = markPositions(root, ranges.current);
     if (fresh) {
       // Like a browser, start from the first match on screen rather than the top of the manuscript.
@@ -67,28 +118,31 @@ export function FindBar({ scroller, focusRequest, onClose }: { scroller: RefObje
       const visible = ranges.current.findIndex(range => (range.startContainer.parentElement?.closest('.paragraph-group,.pdf-page') ?? range.startContainer.parentElement!).getBoundingClientRect().bottom > top);
       setState({ count: ranges.current.length, current: -1, marks });
       if (ranges.current.length) reveal(Math.max(0, visible));
-      else { current.current = -1; CSS.highlights.delete('find-current'); }
+      else { current.current = -1; updateHighlights([], -1); }
     } else {
       const index = Math.min(current.current, ranges.current.length - 1);
       current.current = index;
-      if (index >= 0) CSS.highlights.set('find-current', new Highlight(ranges.current[index]));
-      else CSS.highlights.delete('find-current');
+      updateHighlights(ranges.current, index);
       setState({ count: ranges.current.length, current: index, marks });
     }
-  }, [query, scroller, reveal]);
+  }, [activeQuery, scroller, reveal]);
 
-  useEffect(() => { search(true); }, [search]);
+  useEffect(() => { search(true, activeQuery); }, [search, activeQuery]);
   useEffect(() => {
     const root = scroller.current;
     if (!root) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Language, mode and PDF text layers replace the text; keep the results in step without moving the view.
-    const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(() => search(false), 200); });
+    const observer = new MutationObserver(() => {
+      if (!activeQuery.trim()) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => search(false), 200);
+    });
     observer.observe(root, { childList: true, subtree: true, characterData: true });
-    const remeasure = () => setState(previous => ({ ...previous, marks: markPositions(root, ranges.current) }));
+    const remeasure = () => { if (ranges.current.length) setState(previous => ({ ...previous, marks: markPositions(root, ranges.current) })); };
     root.addEventListener('scrollend', remeasure);
     return () => { observer.disconnect(); clearTimeout(timer); root.removeEventListener('scrollend', remeasure); };
-  }, [scroller, search]);
+  }, [scroller, search, activeQuery]);
   useLayoutEffect(() => {
     const root = scroller.current;
     if (!root) return;
@@ -97,16 +151,36 @@ export function FindBar({ scroller, focusRequest, onClose }: { scroller: RefObje
     const observer = new ResizeObserver(place); observer.observe(root);
     return () => observer.disconnect();
   }, [scroller]);
-  useEffect(() => { input.current?.focus(); input.current?.select(); }, [focusRequest]);
-  useEffect(() => () => { CSS.highlights.delete('find-match'); CSS.highlights.delete('find-current'); }, []);
+  useEffect(() => { input.current?.focus({ preventScroll: true }); input.current?.select(); }, [focusRequest]);
+  useEffect(() => () => {
+    clearTimeout(debounceTimer.current);
+    const highlights = customHighlights();
+    highlights?.delete('find-match');
+    highlights?.delete('find-current');
+  }, []);
 
-  const step = (delta: number) => { if (state.count) reveal((Math.max(current.current, delta > 0 ? -1 : 0) + delta + state.count) % state.count); };
+  const scheduleQuery = (next: string, immediate = false) => {
+    clearTimeout(debounceTimer.current);
+    if (immediate || !next.trim()) { setActiveQuery(next); return; }
+    debounceTimer.current = setTimeout(() => setActiveQuery(next), 120);
+  };
+
+  const step = (delta: number) => {
+    if (query !== activeQuery) {
+      clearTimeout(debounceTimer.current);
+      setActiveQuery(query);
+      return;
+    }
+    if (state.count) reveal((Math.max(current.current, delta > 0 ? -1 : 0) + delta + state.count) % state.count);
+  };
   return <>
     <div className="find-bar" role="search" aria-label="原稿内を検索">
       <input ref={input} value={query} placeholder="原稿内を検索" aria-label="検索する文字" spellCheck={false}
-        onChange={event => setQuery(event.target.value)}
+        onCompositionStart={() => { composing.current = true; clearTimeout(debounceTimer.current); }}
+        onCompositionEnd={event => { composing.current = false; const next = event.currentTarget.value; setQuery(next); scheduleQuery(next, true); }}
+        onChange={event => { const next = event.target.value; setQuery(next); if (!composing.current) scheduleQuery(next); }}
         onKeyDown={event => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) return;
           if (event.key === 'Enter') { event.preventDefault(); step(event.shiftKey ? -1 : 1); }
           if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); }
         }} />

@@ -160,8 +160,18 @@ try {
   // WebKit lacks overflow-clip-margin, so paragraph groups must not clip the right edge of prose.
   assert.equal(await page.locator('.paragraph-group').first().evaluate(node => CSS.supports('overflow-clip-margin', '48px') || getComputedStyle(node).contentVisibility !== 'auto'), true);
   // Root viewport is locked on touch screens so scrolling never pulls the top header out of place.
-  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).position), 'fixed');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflow), 'hidden');
+  assert.equal(await page.locator('.app').evaluate(node => getComputedStyle(node).position), 'fixed');
   assert.equal(await page.locator('.app-header').evaluate(node => Math.round(node.getBoundingClientRect().top)), 0);
+  // Find bar input stays >= 16px (preventing iPadOS auto-zoom) and searches without stalling.
+  await page.getByRole('button', { name: '原稿内を検索' }).tap();
+  const findInput = page.getByLabel('検索する文字');
+  await findInput.waitFor();
+  assert.ok(await findInput.evaluate(node => parseFloat(getComputedStyle(node).fontSize) >= 16));
+  await findInput.fill('境界');
+  await page.locator('.find-count').filter({ hasText: /^1\/\d+$/ }).waitFor();
+  await page.getByRole('button', { name: '検索を閉じる' }).tap();
+  await page.locator('.document-scroll').evaluate(node => { node.scrollTop = 0; });
   // Even if a stray selection lands on the toolbar, it is cleared and tapping the manuscript still works.
   await page.evaluate(() => {
     const label = document.querySelector('.touch-toolbar button span');

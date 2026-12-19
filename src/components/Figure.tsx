@@ -19,6 +19,8 @@ function FigureView({ asset, pageNumber, label, cacheKey, ratio, onRatio }: {
     current.current = cached;
     setReady(!!cached); setError('');
     if (cached) { target.replaceChildren(cached.element); onRatio(cached.ratio); }
+    const initial = Math.round(target.getBoundingClientRect().width);
+    if (initial > 0) setWidth(initial);
     const observer = new ResizeObserver(entries => {
       const width = Math.round(entries[0].contentRect.width);
       if (width > 0) setWidth(width);
@@ -31,11 +33,13 @@ function FigureView({ asset, pageNumber, label, cacheKey, ratio, onRatio }: {
     };
   }, [surfaces, cacheKey, onRatio]);
   useEffect(() => {
-    if (!width) return;
+    const isPdf = asset.mime === 'application/pdf';
+    if (isPdf && !width) return;
     const pixelRatio = Math.min(devicePixelRatio, 2);
     const cached = current.current;
-    if (cached && asset.mime !== 'application/pdf') {
-      cached.bytes = Math.max(cached.bytes, Math.ceil(width * pixelRatio) * Math.ceil(width * pixelRatio / cached.ratio) * 4);
+    if (cached && !isPdf) {
+      const renderWidth = width || cached.width || 1;
+      cached.bytes = Math.max(cached.bytes, Math.ceil(renderWidth * pixelRatio) * Math.ceil(renderWidth * pixelRatio / cached.ratio) * 4);
       return;
     }
     if (cached?.width === width && cached.pixelRatio === pixelRatio) return;
@@ -46,14 +50,20 @@ function FigureView({ asset, pageNumber, label, cacheKey, ratio, onRatio }: {
       host.current.replaceChildren(surface.element); current.current = surface; committed = true;
       previous?.dispose(); onRatio(surface.ratio); setReady(true); setError('');
     }
-    if (asset.mime !== 'application/pdf') {
+    if (!isPdf) {
       const url = URL.createObjectURL(new Blob([new Uint8Array(asset.data.buffer as ArrayBuffer, asset.data.byteOffset, asset.data.byteLength)], { type: asset.mime }));
-      const image = new Image(); image.alt = label; image.draggable = false;
+      const image = new Image(); image.alt = label; image.draggable = false; image.decoding = 'async';
       const dispose = () => { image.onload = image.onerror = null; image.removeAttribute('src'); URL.revokeObjectURL(url); };
+      const finish = () => {
+        if (disposed || committed) return;
+        const ratio = image.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 4 / 3;
+        const renderWidth = width || image.naturalWidth || 1;
+        commit(imageSurface(image, url, Math.max(image.naturalWidth * image.naturalHeight, Math.ceil(renderWidth * pixelRatio) * Math.ceil(renderWidth * pixelRatio / ratio)) * 4));
+      };
       image.onload = () => {
         image.onload = image.onerror = null;
-        const ratio = image.naturalWidth / image.naturalHeight;
-        commit(imageSurface(image, url, Math.max(image.naturalWidth * image.naturalHeight, Math.ceil(width * pixelRatio) * Math.ceil(width * pixelRatio / ratio)) * 4));
+        if (typeof image.decode === 'function') void image.decode().catch(() => {}).finally(finish);
+        else finish();
       };
       image.onerror = () => { if (!disposed) setError('図を表示できませんでした。'); };
       image.src = url;
@@ -89,7 +99,7 @@ function FigureView({ asset, pageNumber, label, cacheKey, ratio, onRatio }: {
 
 export const Figure = memo(function Figure({ path, options, language }: { path: string; options: string; language: Language }) {
   const { project, assets } = usePreview();
-  const { host, near } = useNearViewport<HTMLSpanElement>('900px');
+  const { host, near } = useNearViewport<HTMLSpanElement>('1800px');
   const [loaded, setLoaded] = useState<{ owner: typeof assets; key: string; asset?: FigureAsset; error?: string } | null>(null);
   const [ratio, setRatio] = useState(4 / 3);
   const relativeWidth = /\bwidth\s*=\s*([\d.]+)?\\(?:textwidth|linewidth|columnwidth)/.exec(options);
@@ -101,6 +111,8 @@ export const Figure = memo(function Figure({ path, options, language }: { path: 
   useEffect(() => {
     let canceled = false;
     if (!near || !project || !window.transplate) { setLoaded(null); return; }
+    const cached = assets.peek(key);
+    if (cached) { setLoaded(prev => prev?.owner === assets && prev.key === key && prev.asset === cached ? prev : { owner: assets, key, asset: cached }); return; }
     assets.get(key, () => window.transplate!.figure({ root: project.root, language, path })).then(asset => {
       if (!canceled) setLoaded({ owner: assets, key, asset });
     }).catch(error => { if (!canceled) setLoaded({ owner: assets, key, error: error.message.replace(/^Error invoking remote method '[^']+': Error: /, '') }); });
