@@ -114,7 +114,8 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('transplate.githubToken')), null);
   await page.getByLabel('アクセストークン').fill('github_pat_test');
   await page.getByRole('button', { name: '保存して一覧を読み込む' }).tap();
-  await page.getByLabel('リポジトリ一覧', { exact: true }).selectOption('owner/paper');
+  // The repository shown as chosen downloads without picking it again.
+  assert.equal(await page.getByLabel('リポジトリ一覧', { exact: true }).inputValue(), 'owner/paper');
   await page.getByRole('button', { name: 'ダウンロードして開く' }).tap();
   await page.locator('[data-paragraph]').first().waitFor();
   await page.getByRole('button', { name: '本文', exact: true }).tap();

@@ -35,7 +35,10 @@ export function CloneForm({ api, busy, url, onURLChange, onClone }: {
     const text = query.trim().toLowerCase();
     return result?.status === 'ready' ? result.repositories.filter(repo => repo.name.toLowerCase().includes(text)) : [];
   }, [query, result]);
-  const request: CloneRequest | undefined = url.trim() ? { url: url.trim() } : selected ? { repository: selected } : undefined;
+  // The list always shows a repository as chosen (React highlights the first one when none matches),
+  // so the chosen one follows what is shown: picking the highlighted one again fires no change.
+  const chosen = matches.some(repo => repo.name === selected) ? selected : matches[0]?.name ?? '';
+  const request: CloneRequest | undefined = url.trim() ? { url: url.trim() } : chosen ? { repository: chosen } : undefined;
 
   // The browser version reaches GitHub with a personal access token kept on this device.
   if (web && (result?.status === 'signed-out' || editingToken)) return <form className="clone-form" onSubmit={async event => {
@@ -73,7 +76,7 @@ export function CloneForm({ api, busy, url, onURLChange, onClone }: {
         : result.status !== 'ready' ? <p role="status" className="small muted">{loadingMessages[result.status]}</p>
         : result.repositories.length ? <>
           <input type="search" aria-label="リポジトリを検索" placeholder="名前で絞り込む" value={query} disabled={busy} onChange={event => { setSelected(''); setQuery(event.target.value); }} />
-          {matches.length ? <select aria-label="リポジトリ一覧" size={Math.min(6, Math.max(2, matches.length))} value={selected} disabled={busy} onChange={event => {
+          {matches.length ? <select aria-label="リポジトリ一覧" size={Math.min(6, Math.max(2, matches.length))} value={chosen} disabled={busy} onChange={event => {
             setSelected(event.target.value); onURLChange('');
           }}>{matches.slice(0, visibleLimit).map(repo => <option key={repo.name} value={repo.name}>{repo.name}{repo.visibility === 'private' ? ' · 非公開' : repo.visibility === 'internal' ? ' · 組織内' : ''}</option>)}</select>
             : <p className="small muted">一致するリポジトリがありません。</p>}
