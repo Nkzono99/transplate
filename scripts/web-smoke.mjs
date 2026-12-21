@@ -255,6 +255,23 @@ try {
   await sentence(1).and(page.locator('.sentence-flagged')).waitFor();
   await toolbar.getByRole('button', { name: 'フラグを外す' }).dispatchEvent('click');
   assert.equal(await sentence(1).evaluate(node => node.classList.contains('sentence-flagged')), true);
+  // Colour marks can be hidden by kind or all at once, and come back as they were.
+  const markerButton = page.getByRole('button', { name: 'マーカーの表示' });
+  await markerButton.tap();
+  const markerAll = page.getByRole('checkbox', { name: 'マーカーを表示' }), markerFlags = page.getByRole('checkbox', { name: 'フラグ', exact: true });
+  await markerFlags.tap();
+  assert.equal(await page.locator('.sentence-flagged').count(), 0);
+  await page.screenshot({ path: 'artifacts/web-ipad-markers.png' });
+  assert.ok(await page.locator('.sentence-unread').count() > 0);
+  await markerAll.tap();
+  assert.equal(await page.locator('.sentence-unread').count(), 0);
+  await markerAll.tap();
+  assert.ok(await page.locator('.sentence-unread').count() > 0);
+  assert.equal(await page.locator('.sentence-flagged').count(), 0);
+  await markerFlags.tap();
+  await sentence(1).and(page.locator('.sentence-flagged')).waitFor();
+  await markerButton.tap();
+  await page.locator('.marker-menu').waitFor({ state: 'detached' });
   // The panel starts closed, leaving the manuscript the whole width; the comment button overlays it without shifting prose.
   const workspace = page.locator('.workspace');
   assert.ok(await workspace.evaluate(node => node.classList.contains('review-closed')));

@@ -497,16 +497,16 @@ html.touch-locked,html.touch-locked body{height:100%;overflow:hidden;overscroll-
 .ref-popover-apa em{font-style:italic}
 .ref-popover-link{color:var(--theme-accent-text);word-break:break-all}
 /* Track changes against a tag or commit: added words underlined in blue, removed ones struck through in red, as latexdiff does. */
-.revision-switcher{position:relative}
-.revision-switcher>.icon-button.active{color:var(--theme-accent-text);background:var(--theme-panel)}
-.revision-menu{position:absolute;top:36px;right:0;width:340px;max-width:80vw;max-height:65vh;overflow:auto;z-index:50;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--theme-paper);box-shadow:0 8px 30px #403f5322}
+.revision-switcher,.marker-switcher{position:relative}
+:is(.revision-switcher,.marker-switcher)>.icon-button.active{color:var(--theme-accent-text);background:var(--theme-panel)}
+.header-menu{position:absolute;top:36px;right:0;width:340px;max-width:80vw;max-height:65vh;overflow:auto;z-index:50;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--theme-paper);box-shadow:0 8px 30px #403f5322}
 .revision-menu>button{width:100%;justify-content:flex-start;text-align:left;padding:8px 10px;border-radius:5px;gap:10px}
 .revision-menu .revision-off{font-size:11px;color:var(--theme-accent-text);border-bottom:1px solid var(--line);border-radius:0;margin-bottom:4px}
 .revision-choice{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
 .revision-choice strong{font-family:Consolas,monospace;font-size:11px;font-weight:500;color:var(--theme-fg)}
 .revision-choice small{font-size:10px;color:var(--theme-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.is-touch .revision-menu{touch-action:pan-y}
-.is-touch .revision-menu>button{min-height:44px}
+.is-touch .header-menu{touch-action:pan-y}
+.is-touch .header-menu>button,.is-touch .marker-menu>label{min-height:44px}
 .is-phone .revision-switcher{display:none}
 .revision-state{max-width:840px;margin:0 auto 14px;display:flex;align-items:center;gap:8px;font-size:10px;color:var(--theme-muted)}
 .revision-state>svg{color:var(--theme-blue);flex-shrink:0}
@@ -520,3 +520,18 @@ html.touch-locked,html.touch-locked body{height:100%;overflow:hidden;overscroll-
 .paragraph.diff-added{border-left-color:var(--theme-blue)}
 .paragraph.diff-added .sentence-original{color:var(--theme-blue)}
 .paragraph.diff-removed{border-left-color:var(--theme-error)}
+/* Colour marks on and off, all at once or by kind; each row shows the colour it stands for. */
+.marker-menu{width:230px}
+.marker-menu>label{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:5px;font-size:11px;color:var(--theme-secondary);cursor:pointer}
+.marker-menu>label:hover{background:var(--theme-panel)}
+.marker-menu>label.is-muted{opacity:.5}
+.marker-menu .marker-all{border-bottom:1px solid var(--line);border-radius:0;margin-bottom:4px;padding-bottom:10px;color:var(--theme-fg)}
+.marker-menu .marker-all>span{flex:1}
+.marker-menu kbd{font-size:9px}
+.marker-swatch{width:14px;height:10px;border-radius:3px;flex-shrink:0}
+.marker-unread{background:color-mix(in srgb,var(--theme-warning-bg) 50%,var(--theme-paper));box-shadow:inset 0 0 0 1px var(--theme-border)}
+.marker-comments{background:color-mix(in srgb,var(--theme-purple) 13%,var(--theme-paper));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--theme-purple) 35%,transparent)}
+.marker-flags{background:color-mix(in srgb,var(--theme-error) 14%,var(--theme-paper));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--theme-error) 35%,transparent)}
+.marker-pulled{background:color-mix(in srgb,#369d67 16%,var(--theme-paper));box-shadow:inset 0 0 0 1px color-mix(in srgb,#369d67 35%,transparent)}
+.marker-revision{background:linear-gradient(transparent 70%,var(--theme-blue) 70%,var(--theme-blue) 85%,transparent 85%)}
+.is-phone .marker-switcher{display:none}

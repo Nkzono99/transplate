@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { shortcut, shortcutLabel, validShortcut, type InteractionSettings } from '../shared/interaction';
 
-export const keyNames = { previous: '前の文を選択', next: '次の文を選択', flip: '選択した文を反転', flag: 'あとで確認を切替', nextFlag: '次のフラグへ移動', focus: '原稿とコメントのフォーカス切替', sync: 'Sync（コミット・取り込み・Push）' };
+export const keyNames = { previous: '前の文を選択', next: '次の文を選択', flip: '選択した文を反転', flag: 'あとで確認を切替', nextFlag: '次のフラグへ移動', markers: 'マーカーの表示を切替', focus: '原稿とコメントのフォーカス切替', sync: 'Sync（コミット・取り込み・Push）' };
 type Key = keyof typeof keyNames;
 
 /** Click a key, then press the new one; Esc cancels. */

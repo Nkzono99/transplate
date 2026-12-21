@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronUp, MoreHorizontal, ListTree, Search, Repeat2, CircleCheck, CircleDashed, ChevronDown, ChevronRight, Circle, Code2, Download, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, GitCompare, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronUp, MoreHorizontal, ListTree, Search, Repeat2, CircleCheck, CircleDashed, ChevronDown, ChevronRight, Circle, Code2, Download, FileText, Flag, FolderOpen, GitBranch, GitCommitHorizontal, GitCompare, Highlighter, EyeOff, Github, Languages, LoaderCircle, MessageSquare, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Send, Settings, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Language, PdfSource, Paragraph, Project, ReviewComment, SelectionRequest, SelectionResult, RecentProject, UpdateState, ManuscriptHeading, PdfKeyboardCommand, PullMode, GitBranch as BranchInfo, GitRevision, RevisionBaseline } from './shared/types';
 import { UpdateSettings } from './components/UpdateSettings';
 import { CommentComposer } from './components/CommentComposer';
@@ -28,6 +28,7 @@ import { resolveTexReferences } from './shared/tex';
 import { readReaderFonts, readerFontStyle } from './shared/reader-fonts';
 import { indexReading } from './shared/reading-progress';
 import { diffRevision } from './shared/revision-diff';
+import { filterReviewMasks, readMarkers, showsMarker, type MarkerKind } from './shared/markers';
 import { normalizeQuickComment, quickCommentSlot, readQuickComments } from './shared/quick-comments';
 const PdfViewer = lazy(() => import('./components/PdfViewer').then(module => ({ default: module.PdfViewer })));
 
@@ -103,6 +104,8 @@ export function App() {
   /** The tags and commits offered as what to compare with, while that menu is open. */
   const [revisionMenu, setRevisionMenu] = useState<GitRevision[] | null>(null);
   const [compare, setCompare] = useState<{ root: string; revision: GitRevision; baseline: RevisionBaseline }>();
+  const [markers, setMarkers] = useState(() => readMarkers(localStorage.getItem('transplate.markers')));
+  const [markerMenu, setMarkerMenu] = useState(false);
   /** The project menu's branches: those known locally at once, then the remote's when the fetch answers. */
   const [branchList, setBranchList] = useState<{ branches: BranchInfo[]; checking: boolean; failed?: boolean }>({ branches: [], checking: false });
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
@@ -347,12 +350,12 @@ export function App() {
     let penTap: { id: number; button: HTMLButtonElement; x: number; y: number } | undefined;
     let penClick: { button: HTMLButtonElement; timer: number } | undefined;
     const onHeaderTouchStart = (event: TouchEvent) => {
-      if ((event.target as Element | null)?.closest('.project-menu,.revision-menu')) { dragStart = undefined; return; }
+      if ((event.target as Element | null)?.closest('.project-menu,.header-menu')) { dragStart = undefined; return; }
       const t = event.changedTouches[0];
       if (t) dragStart = { id: t.identifier, x: t.clientX, y: t.clientY };
     };
     const blockHeaderDrag = (event: TouchEvent) => {
-      if ((event.target as Element | null)?.closest('.project-menu,.revision-menu')) return;
+      if ((event.target as Element | null)?.closest('.project-menu,.header-menu')) return;
       if (event.touches.length > 1) { event.preventDefault(); return; }
       if (!dragStart) return;
       const t = Array.from(event.touches).find(item => item.identifier === dragStart!.id);
@@ -365,7 +368,7 @@ export function App() {
       if (event.pointerType !== 'pen' || !event.isPrimary) return;
       if (penClick) { clearTimeout(penClick.timer); penClick = undefined; }
       const button = (event.target as Element | null)?.closest<HTMLButtonElement>('button:not(:disabled)');
-      if (!button || button.closest('.project-menu,.revision-menu')) { penTap = undefined; return; }
+      if (!button || button.closest('.project-menu,.header-menu')) { penTap = undefined; return; }
       penTap = { id: event.pointerId, button, x: event.clientX, y: event.clientY };
     };
     const onHeaderPointerUp = (event: PointerEvent) => {
@@ -438,6 +441,7 @@ export function App() {
   useEffect(() => { if (!reviewTemporary.current) localStorage.setItem('transplate.reviewPanel', reviewOpen ? 'open' : 'closed'); }, [reviewOpen]);
   useEffect(() => { localStorage.setItem('transplate.syncRebase', String(syncRebase)); }, [syncRebase]);
   useEffect(() => { localStorage.setItem('transplate.longPressFlip', String(longPressFlip)); }, [longPressFlip]);
+  useEffect(() => { localStorage.setItem('transplate.markers', JSON.stringify(markers)); }, [markers]);
   useEffect(() => { localStorage.setItem('transplate.readingMode', String(readingMode)); }, [readingMode]);
   useEffect(() => { localStorage.setItem('transplate.quickComments', JSON.stringify(quickComments)); }, [quickComments]);
   useEffect(() => { if (api) api.recent().then(setRecentProjects).catch(() => {}); }, [project?.root]);
@@ -488,6 +492,7 @@ export function App() {
     const close = (event: PointerEvent) => {
       if (!(event.target as Element).closest('.project-switcher')) setProjectPicker(false);
       if (!(event.target as Element).closest('.revision-switcher')) setRevisionMenu(null);
+      if (!(event.target as Element).closest('.marker-switcher')) setMarkerMenu(false);
       if (!(event.target as Element).closest('.phone-menu,.phone-menu-button')) setPhoneMenu(false);
       if (!(event.target as Element).closest('.selection-comment-action')) setCommentAction(null);
       if (!(event.target as Element).closest('.reading-context-menu')) setReadingMenu(null);
@@ -806,6 +811,11 @@ export function App() {
       if (!event.repeat) toggleSelectedFlag();
       return;
     }
+    if (interaction.keyboard && key && key === interaction.markers) {
+      event.preventDefault();
+      if (!event.repeat) toggleMarkers();
+      return;
+    }
     if (interaction.keyboard && key && key === interaction.nextFlag && !busy) {
       event.preventDefault();
       if (!event.repeat) void goToFlag();
@@ -1049,6 +1059,22 @@ export function App() {
       if (mode === 'tex' || (mode === 'pdf' && pdf)) setMode('reader');
     });
   }
+  function toggleMarkers() {
+    const hidden = !markers.hidden;
+    setMarkers({ ...markers, hidden });
+    setNotice(hidden ? 'マーカーを隠しました' : 'マーカーを表示しました');
+  }
+  const shows = (kind: MarkerKind) => showsMarker(markers, kind);
+  const shownReviewMasks = useMemo(() => filterReviewMasks(reviewMasks, shows('flags'), shows('pulled')), [reviewMasks, markers]);
+  const comparing = !!compare && compare.root === project?.root;
+  /** Doubles as the legend: each kind with the colour it marks sentences in. */
+  const markerRows: { kind: MarkerKind; label: string; available: boolean }[] = [
+    { kind: 'unread', label: '未読', available: readingMode },
+    { kind: 'comments', label: 'コメント', available: true },
+    { kind: 'flags', label: 'フラグ', available: true },
+    { kind: 'pulled', label: 'Pull で変わった文', available: true },
+    { kind: 'revision', label: '版との差分', available: comparing },
+  ];
   const revisionChoice = (revision: GitRevision) => <button key={`${revision.kind}:${revision.name}`} role="menuitemradio" aria-checked={compare?.revision.sha === revision.sha && compare.revision.name === revision.name} disabled={!!busy} onClick={() => void compareWith(revision)}>
     <span className="revision-choice"><strong>{revision.name}</strong><small>{[revision.subject, revision.date && new Date(revision.date).toLocaleDateString()].filter(Boolean).join(' · ')}</small></span>{compare?.revision.sha === revision.sha && compare.revision.name === revision.name && <Check size={14} />}</button>;
   const sections = doc?.headings ?? noHeadings;
@@ -1141,9 +1167,16 @@ export function App() {
           <button className={mode === 'reader' ? 'active' : ''} aria-pressed={mode === 'reader'} onClick={() => setMode('reader')}><BookOpen size={14} />本文</button>
           <button className={mode === 'tex' ? 'active' : ''} aria-pressed={mode === 'tex'} onClick={() => setMode('tex')} title="TeX ソース"><Code2 size={15} /></button>
         </div>
+        <div className="marker-switcher">
+          <button className={`icon-button${markers.hidden ? ' active' : ''}`} title={`マーカーの表示${interaction.markers ? `（${shortcutLabel(interaction.markers)} で切替）` : ''}`} aria-label="マーカーの表示" aria-haspopup="menu" aria-expanded={markerMenu} onClick={() => setMarkerMenu(open => !open)}>{markers.hidden ? <EyeOff size={15} /> : <Highlighter size={15} />}</button>
+          {markerMenu && <div className="header-menu marker-menu" role="group" aria-label="マーカーの表示">
+            <label className="marker-all"><input type="checkbox" checked={!markers.hidden} onChange={toggleMarkers} /><span>マーカーを表示</span>{interaction.markers && <kbd>{shortcutLabel(interaction.markers)}</kbd>}</label>
+            {markerRows.filter(row => row.available).map(row => <label key={row.kind} className={markers.hidden ? 'is-muted' : ''}><input type="checkbox" checked={markers[row.kind]} onChange={event => { const checked = event.currentTarget.checked; setMarkers(current => ({ ...current, hidden: false, [row.kind]: checked })); }} /><span className={`marker-swatch marker-${row.kind}`} aria-hidden="true" /><span>{row.label}</span></label>)}
+          </div>}
+        </div>
         {project.git.available && <div className="revision-switcher">
           <button className={`icon-button${compare?.root === project.root ? ' active' : ''}`} title="タグやコミットからの変更を本文に表示" aria-label="変更を比べる版" aria-haspopup="menu" aria-expanded={!!revisionMenu} disabled={!!busy && !revisionMenu} onClick={() => void openRevisions()}><GitCompare size={15} /></button>
-          {revisionMenu && <div className="revision-menu" role="menu" aria-label="変更を比べる版">
+          {revisionMenu && <div className="header-menu revision-menu" role="menu" aria-label="変更を比べる版">
             {compare?.root === project.root && <button className="revision-off" role="menuitem" onClick={() => { setCompare(undefined); setRevisionMenu(null); }}><X size={13} />差分を表示しない</button>}
             {!revisionMenu.length && <div className="project-menu-title">タグもコミットもありません</div>}
             {revisionMenu.some(revision => revision.kind === 'tag') && <div className="project-menu-title">タグ</div>}
@@ -1263,14 +1296,14 @@ export function App() {
 
         <section className="document-area" onPointerDown={() => { if (outlineOpen) setOutlineOpen(false); }}>
           <div className="document-scroll" ref={documentArea} tabIndex={0} role="region" aria-label="原稿の選択操作" onKeyDown={onDocumentKeyDown} onScroll={() => setCommentAction(null)}>
-            {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}{!web && <button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button>}</div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} mouseMode={interaction.mouse} commentQuotes={commentHighlights?.pdfQuotes} keyboardCommand={pdfCommand?.data === pdf ? pdfCommand : undefined} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
-              {revisionDiff && compare && <div className="revision-state" role="status"><GitCompare size={13} /><span><strong>{compare.revision.name}</strong> からの変更{compare.revision.kind === 'tag' ? '' : `（${compare.revision.subject}）`}<small>{revisionDiff.counts.modified + revisionDiff.counts.added + revisionDiff.counts.removed ? `変更 ${revisionDiff.counts.modified} · 追加 ${revisionDiff.counts.added} · 削除 ${revisionDiff.counts.removed} 段落` : '本文の変更はありません'}</small></span><button onClick={() => setCompare(undefined)}><X size={12} />差分を閉じる</button></div>}
+            {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}{!web && <button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button>}</div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} mouseMode={interaction.mouse} commentQuotes={shows('comments') ? commentHighlights?.pdfQuotes : undefined} keyboardCommand={pdfCommand?.data === pdf ? pdfCommand : undefined} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
+              {revisionDiff && compare && shows('revision') && <div className="revision-state" role="status"><GitCompare size={13} /><span><strong>{compare.revision.name}</strong> からの変更{compare.revision.kind === 'tag' ? '' : `（${compare.revision.subject}）`}<small>{revisionDiff.counts.modified + revisionDiff.counts.added + revisionDiff.counts.removed ? `変更 ${revisionDiff.counts.modified} · 追加 ${revisionDiff.counts.added} · 削除 ${revisionDiff.counts.removed} 段落` : '本文の変更はありません'}</small></span><button onClick={() => setCompare(undefined)}><X size={12} />差分を閉じる</button></div>}
               {mode === 'pdf' && web && <div className="build-banner"><FileText size={19} /><div><strong>PDF がありません</strong><span>現在は本文プレビューです。PC でビルドした PDF をリポジトリに含めると、ここで表示できます。</span></div></div>}
               {mode === 'pdf' && !web && <div className="build-banner"><FileText size={19} /><div><strong>まだ PDF がありません</strong><span>現在は本文プレビューです。TeX をビルドすると組版された PDF を表示します。</span></div><button className="button-outline" disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を作成しました'); })}>TeX をビルド</button></div>}
               <article className={`paper ${mode === 'tex' ? 'source-paper' : 'manuscript-prose'}`} lang={language} style={{ '--reader-scale': zoom } as React.CSSProperties}
                 onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect} onPointerDown={touch ? onTouchDown : undefined} onPointerMove={touch ? onTouchMove : undefined} onPointerUp={touch ? onTouchUp : undefined} onPointerCancel={touch ? onTouchUp : undefined} onContextMenu={event => { if (touch && longPressFlip && mode !== 'tex') { event.preventDefault(); event.stopPropagation(); return; } if (interaction.mouse !== 'shift-flip' && onReaderSelect(event, true)) { event.preventDefault(); event.stopPropagation(); } }}>
                 <div className="paper-eyebrow">{language === 'ja' ? '日本語原稿' : 'ENGLISH MANUSCRIPT'}<span>{mode === 'tex' ? 'TEX SOURCE' : 'READING VIEW'}</span></div><h1>{project.title}</h1><div className="paper-rule" />
-                <ReaderBody paragraphs={paragraphs} headings={sections} commentMasks={commentHighlights?.masks} language={language} code={mode === "tex"} selectedId={selection?.source.id} selectedIndices={selection?.selectedIndices} flips={flips} onComment={beginComment} readingMasks={mode === 'tex' ? undefined : readingSummary?.masks} reviewMasks={reviewMasks} revision={revisionDiff} />
+                <ReaderBody paragraphs={paragraphs} headings={sections} commentMasks={shows('comments') ? commentHighlights?.masks : undefined} language={language} code={mode === "tex"} selectedId={selection?.source.id} selectedIndices={selection?.selectedIndices} flips={flips} onComment={beginComment} readingMasks={mode === 'tex' || !shows('unread') ? undefined : readingSummary?.masks} reviewMasks={shownReviewMasks} revision={shows('revision') ? revisionDiff : undefined} />
                 <div className="paper-end">{language === 'ja' ? '原稿の終わり' : 'END OF MANUSCRIPT'}</div>
               </article>
             </>}

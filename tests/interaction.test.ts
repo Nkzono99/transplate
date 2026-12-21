@@ -37,6 +37,9 @@ test('quick comments keep their digit slots and the next-flag key yields to olde
   assert.equal(quickCommentSlot('Digit0'), undefined);
   assert.equal(readInteraction('{"flip":"KeyN"}').nextFlag, '');
   assert.equal(readInteraction('{"flag":"KeyN"}').nextFlag, '');
+  // The marker switch gives way to the keys of the other actions.
+  assert.equal(readInteraction('{}').markers, 'KeyM');
+  assert.equal(readInteraction('{"flag":"KeyM"}').markers, '');
 });
 
 test('Sync has its own key, F5 unless taken by another action', () => {
