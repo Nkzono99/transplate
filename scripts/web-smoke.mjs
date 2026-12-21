@@ -350,6 +350,8 @@ try {
   await sentence(0).tap(); await sentence(0).tap();
   await page.waitForFunction(before => document.querySelector('[data-paragraph] [data-sentence="0"]')?.classList.contains('sentence-unread') !== before, firstUnreadBefore);
   await page.waitForTimeout(500);
+  // Selecting on the first tap can keep a slow device busy until after the second touch: the double tap still counts.
+  await page.evaluate(() => addEventListener('mouseup', () => { const end = performance.now() + 600; while (performance.now() < end); }, { capture: true, once: true }));
   await sentence(0).tap(); await sentence(0).tap();
   await page.waitForFunction(before => document.querySelector('[data-paragraph] [data-sentence="0"]')?.classList.contains('sentence-unread') === before, firstUnreadBefore);
   const abstract = fake.read('manuscript/sections/abstract.tex');

@@ -570,6 +570,7 @@ export function App() {
     if (dragging && !modifier && !right) {
       const rect = picked!.getRangeAt(0).getBoundingClientRect(); offerComment(request, { x: rect.left, y: rect.bottom });
     } else void choose({ ...request, interaction: mouseFlips(interaction.mouse, right, modifier) ? 'flip' : undefined });
+    if (touch) settleTap();
     return true;
   }
 
@@ -624,6 +625,15 @@ export function App() {
       document.removeEventListener('selectionchange', guardChange);
     };
   }, [longPressFlip, mode]);
+  /** Selecting on a tap can keep a slow device busy past the second touch of a double tap, whose handler then runs late.
+   *  The double tap is timed from when that work is done (after rendering, then after painting), not from the lift. */
+  function settleTap() {
+    const entry = lastTap.current;
+    if (!entry) return;
+    const mark = () => { if (lastTap.current === entry) entry.time = Math.max(entry.time, performance.now()); };
+    queueMicrotask(mark);
+    requestAnimationFrame(() => setTimeout(mark));
+  }
   /** The sentence under a finger, as a click on it would select it. */
   function sentenceRequest(target: Element): SelectionRequest | undefined {
     if (target.closest('button,.embedded-figure,.tex-ref')) return;
@@ -639,7 +649,9 @@ export function App() {
     if (event.pointerType === 'mouse' || !event.isPrimary) return;
     const pen = event.pointerType === 'pen', now = performance.now();
     if (pen) penUsed.current = now;
-    else if (press.current?.pen || now - penUsed.current < 1500) return;
+    // A pen press whose long press fired may never see its pointerup: flipping can take the touched text off the page,
+    // and Safari may then send the lift there. Such a press must not keep every later finger out.
+    else if ((press.current?.pen && !press.current.fired && now - press.current.down < 5000) || now - penUsed.current < 1500) return;
     if ((event.target as Element).closest('.tex-ref')) return;
     tapHandled.current = -Infinity;
     if (press.current) clearTimeout(press.current.timer);
@@ -655,6 +667,7 @@ export function App() {
       const request = longPressFlip && mode !== 'tex' ? sentenceRequest(target) : undefined;
       if (!request) return;
       current.fired = true; tapHandled.current = performance.now(); lastTap.current = undefined;
+      if (current.pen) penUsed.current = tapHandled.current;
       window.getSelection()?.removeAllRanges();
       void choose({ ...request, interaction: 'flip' });
       requestAnimationFrame(() => window.getSelection()?.removeAllRanges());
@@ -663,7 +676,11 @@ export function App() {
   }
   function onTouchMove(event: React.PointerEvent<HTMLElement>) {
     const current = press.current;
-    if (current?.id === event.pointerId && Math.hypot(event.clientX - current.x, event.clientY - current.y) > 10) { clearTimeout(current.timer); press.current = undefined; }
+    if (current?.id !== event.pointerId) return;
+    // The long press gives up on a small slide, but a tap keeps the slack its lift allows.
+    const distance = Math.hypot(event.clientX - current.x, event.clientY - current.y);
+    if (distance > 10) clearTimeout(current.timer);
+    if (distance > 18) press.current = undefined;
   }
   function onTouchUp(event: React.PointerEvent<HTMLElement>) {
     const current = press.current;
