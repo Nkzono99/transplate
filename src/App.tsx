@@ -9,6 +9,7 @@ import { CloneForm } from './components/CloneForm';
 import { FindBar } from './components/FindBar';
 import { ReadingGauge } from './components/ReadingGauge';
 import { useReadingProgress } from './components/use-reading-progress';
+import { useImmediateTaps } from './components/use-immediate-taps';
 import { useReviewMarks, useReviewMasks } from './components/use-review-marks';
 import appIcon from './assets/app-icon.svg';
 import { TexContent } from './components/TexContent';
@@ -129,7 +130,8 @@ export function App() {
   const sequence = useRef(0);
   const shifted = useRef(false);
   const lastTap = useRef<{ key: string; time: number }>(undefined);
-  const press = useRef<{ id: number; x: number; y: number; timer: number; fired: boolean }>(undefined);
+  const press = useRef<{ id: number; pen: boolean; x: number; y: number; down: number; timer: number; fired: boolean }>(undefined);
+  const penUsed = useRef(-Infinity);
   const tapHandled = useRef(-Infinity);
   const selectionInput = useRef<HTMLTextAreaElement>(null);
   const [commentHost, setCommentHost] = useState<HTMLElement | null>(null);
@@ -188,6 +190,7 @@ export function App() {
     : undefined, [doc, project?.comments, language, showPdfComments]);
   const reviewMarks = useReviewMarks(project, language, setError);
   const reading = useReadingProgress(project, language, readingMode, setError, reviewMarks.flags, commentHighlights?.masks);
+  const toolbarTaps = useImmediateTaps();
   const reviewMasks = useReviewMasks(doc, reviewMarks.flags, reviewMarks.changes, reading.readKeys);
   const navigation = useMemo(() => (doc?.paragraphs ?? []).flatMap(paragraph => splitSentences(paragraph.raw).flatMap(sentence => {
     const quote = readable(resolveTexReferences(sentence.renderRaw ?? sentence.raw, doc?.tex?.references));
@@ -621,8 +624,12 @@ export function App() {
   }
   // Touch gestures on the manuscript: a long press flips the sentence, a double tap on the selected sentence reads it
   // (as the toolbar's buttons do). Pointer events are used because Safari may keep the second tap's click to itself.
+  // While a pen is in use, touches are the resting palm: they must not take over the pen's press or break its double tap.
   function onTouchDown(event: React.PointerEvent<HTMLElement>) {
     if (event.pointerType === 'mouse' || !event.isPrimary) return;
+    const pen = event.pointerType === 'pen', now = performance.now();
+    if (pen) penUsed.current = now;
+    else if (press.current?.pen || now - penUsed.current < 1500) return;
     if ((event.target as Element).closest('.tex-ref')) return;
     tapHandled.current = -Infinity;
     if (press.current) clearTimeout(press.current.timer);
@@ -633,7 +640,7 @@ export function App() {
       if (!inPaper || (longPressFlip && mode !== 'tex')) picked.removeAllRanges();
     }
     const target = event.target as Element;
-    const current = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: 0, fired: false };
+    const current = { id: event.pointerId, pen, x: event.clientX, y: event.clientY, down: now, timer: 0, fired: false };
     current.timer = window.setTimeout(() => {
       const request = longPressFlip && mode !== 'tex' ? sentenceRequest(target) : undefined;
       if (!request) return;
@@ -652,12 +659,14 @@ export function App() {
     const current = press.current;
     if (current?.id !== event.pointerId) return;
     clearTimeout(current.timer); press.current = undefined;
+    if (current.pen) penUsed.current = performance.now();
     if (current.fired) { tapHandled.current = performance.now(); window.getSelection()?.removeAllRanges(); return; }
     if (event.type !== 'pointerup' || Math.hypot(event.clientX - current.x, event.clientY - current.y) > 18) return;
     const request = sentenceRequest(event.target as Element);
     const key = request && `${request.paragraphId}|${request.sentenceIndices!.join(',')}`, now = performance.now(), last = lastTap.current;
     lastTap.current = key ? { key, time: now } : undefined;
-    if (key && readingMode && mode !== 'tex' && last?.key === key && now - last.time < 450) {
+    // Timed from the first lift to the second touch, since a pen's second tap tends to stay down longer than a finger's.
+    if (key && readingMode && mode !== 'tex' && last?.key === key && current.down - last.time < 450) {
       const selected = selection && `${selection.source.id}|${(selection.selectedIndices ?? selection.sentences.flatMap(match => match.sourceIndices)).join(',')}`;
       const target = selected === key && selection ? selection : project && request ? selectParagraph(project, request) : null;
       if (!target) return;
@@ -1064,7 +1073,7 @@ export function App() {
     });
     if (result && resume) await sync();
   }
-  const actionBar = <div className="touch-toolbar" role="toolbar" aria-label="選択した文の操作" onContextMenu={event => event.preventDefault()}>
+  const actionBar = <div className="touch-toolbar" role="toolbar" aria-label="選択した文の操作" {...toolbarTaps} onContextMenu={event => event.preventDefault()}>
             <button aria-label="前の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(-1)}><ChevronUp size={18} /></button>
             <button aria-label="次の文" disabled={!selection || !!busy} onClick={() => void navigateSentence(1)}><ChevronDown size={18} /></button>
             <span className="touch-divider" />

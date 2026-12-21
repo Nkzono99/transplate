@@ -240,8 +240,14 @@ try {
   await sentence(0).tap(); await sentence(0).tap();
   await sentence(1).and(page.locator('[data-selected="true"]')).waitFor();
   assert.equal(await sentence(0).evaluate(node => node.classList.contains('sentence-unread')), false);
-  await toolbar.getByRole('button', { name: 'フラグ', exact: true }).tap();
+  // Safari may drop the click after a toolbar tap: the button acts on pointerup alone, and a late click does not undo it.
+  const flagBtn = toolbar.getByRole('button', { name: 'フラグ', exact: true }), flagBox = await flagBtn.boundingBox();
+  const flagAt = { pointerType: 'touch', isPrimary: true, pointerId: 14, clientX: flagBox.x + flagBox.width / 2, clientY: flagBox.y + flagBox.height / 2 };
+  await flagBtn.dispatchEvent('pointerdown', flagAt);
+  await flagBtn.dispatchEvent('pointerup', flagAt);
   await sentence(1).and(page.locator('.sentence-flagged')).waitFor();
+  await toolbar.getByRole('button', { name: 'フラグを外す' }).dispatchEvent('click');
+  assert.equal(await sentence(1).evaluate(node => node.classList.contains('sentence-flagged')), true);
   // The panel starts closed, leaving the manuscript the whole width; the comment button overlays it without shifting prose.
   const workspace = page.locator('.workspace');
   assert.ok(await workspace.evaluate(node => node.classList.contains('review-closed')));
@@ -268,6 +274,18 @@ try {
   assert.equal(Math.round(paperDocked.width), Math.round(paperBefore.width));
   await page.getByRole('button', { name: '対訳とコメントの欄を閉じる' }).tap();
   await page.waitForFunction(() => !!document.querySelector('.workspace.review-closed'));
+  // A pen double tap reads the sentence back and forth even when the resting palm touches the page between the taps.
+  const penPoint = async (index, type, pointerType, pointerId) => {
+    const r = await sentence(index).boundingBox();
+    await sentence(index).dispatchEvent(type, { pointerType, isPrimary: true, pointerId, clientX: r.x + 8, clientY: r.y + r.height / 2 });
+  };
+  for (const unread of [true, false]) {
+    await penPoint(0, 'pointerdown', 'pen', 21); await penPoint(0, 'pointerup', 'pen', 21);
+    await penPoint(1, 'pointerdown', 'touch', 22); await penPoint(1, 'pointerup', 'touch', 22);
+    await penPoint(0, 'pointerdown', 'pen', 21); await penPoint(0, 'pointerup', 'pen', 21);
+    await page.waitForFunction(unread => document.querySelector('[data-paragraph] [data-sentence="0"]')?.classList.contains('sentence-unread') === unread, unread);
+    await page.waitForTimeout(500);
+  }
   const sync = page.locator('.header-actions').getByRole('button', { name: /^Sync/ });
   assert.match(await sync.innerText(), /1/);
 
