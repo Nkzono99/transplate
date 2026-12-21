@@ -105,6 +105,8 @@ export const webApi: DesktopAPI = {
   branches: fetch => service.branches(fetch),
   switchBranch: name => service.switchBranch(name),
   push: () => service.push(),
+  revisions: () => service.revisions(),
+  baseline: sha => service.baseline(sha),
   async diff(files) {
     const copy = workingCopy();
     return files.map(path => {

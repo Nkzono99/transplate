@@ -122,6 +122,10 @@ export interface CommentRequest {
   quote: string;
 }
 export interface OperationResult { project: Project; output: string }
+/** A tag or commit the preview can show changes against. */
+export interface GitRevision { kind: 'tag' | 'commit'; name: string; sha: string; subject: string; date?: number }
+/** The manuscript's paragraphs (their TeX) at a revision, by language. */
+export interface RevisionBaseline { sha: string; documents: Record<Language, string[]> }
 export const pullModes = ['ff', 'merge', 'rebase'] as const;
 /** ff: fast-forward only; merge: `merge --no-ff`; rebase: rebase local commits onto the upstream. */
 export type PullMode = typeof pullModes[number];
@@ -185,5 +189,8 @@ export interface DesktopAPI {
   /** Refused while tracked files have uncommitted changes, so review comments stay on the branch they were written on. */
   switchBranch(name: string): Promise<Project>;
   diff(files: string[]): Promise<string>;
+  /** Tags and recent commits; the browser version asks GitHub, so it needs the network. */
+  revisions(): Promise<GitRevision[]>;
+  baseline(sha: string): Promise<RevisionBaseline>;
 }
 declare global { interface Window { transplate?: DesktopAPI } }

@@ -1,4 +1,5 @@
-import type { GitBranch, GitStatus, PullMode } from '../src/shared/types';
+import { execFile } from 'node:child_process';
+import type { GitBranch, GitRevision, GitStatus, PullMode } from '../src/shared/types';
 import { pullModes } from '../src/shared/types';
 import { run } from './process';
 
@@ -124,4 +125,33 @@ export async function switchBranch(root: string, name: string) {
   if (!target) throw new Error(`ブランチが見つかりません: ${name}`);
   if (target.current) return '';
   return git(root, target.remote ? ['switch', '--track', `origin/${name}`] : ['switch', '--no-guess', name]);
+}
+
+/** Tags, newest first, then the last commits of the branch: what the preview can show changes against. */
+export async function revisions(root: string): Promise<GitRevision[]> {
+  const result: GitRevision[] = [];
+  const tags = await git(root, ['for-each-ref', '--sort=-creatordate', '--count=100', '--format=%(refname:short)%00%(objectname)%00%(*objectname)%00%(creatordate:unix)%00%(contents:subject)', 'refs/tags']).catch(() => '');
+  for (const line of tags.split('\n')) {
+    const [name, object, peeled, date, subject] = line.split('\0');
+    if (subject === undefined || !name) continue;
+    result.push({ kind: 'tag', name, sha: peeled || object, subject, date: Number(date) * 1000 });
+  }
+  const commits = await git(root, ['log', '-n', '60', '--format=%H%x00%ct%x00%s', 'HEAD']).catch(() => '');
+  for (const line of commits.split('\n')) {
+    const [sha, date, subject] = line.split('\0');
+    if (subject === undefined || !/^[0-9a-f]{40}$/.test(sha)) continue;
+    result.push({ kind: 'commit', name: sha.slice(0, 7), sha, subject, date: Number(date) * 1000 });
+  }
+  return result;
+}
+
+/** A file of the project as it was at a commit; `file` is relative to the project folder, which may sit inside the repository. */
+export function fileAt(root: string, sha: string, file: string): Promise<string> {
+  if (!/^[0-9a-f]{40}$/.test(sha)) return Promise.reject(new Error('比較するコミットが正しくありません。'));
+  return new Promise((resolve, reject) => {
+    execFile('git', ['cat-file', 'blob', `${sha}:./${file}`], { cwd: root, env: gitEnv(), encoding: 'buffer', maxBuffer: 64_000_000, windowsHide: true }, (error, stdout) => {
+      if (error) reject(new Error(`${file} は ${sha.slice(0, 7)} にありません。`));
+      else resolve(new TextDecoder().decode(stdout));
+    });
+  });
 }

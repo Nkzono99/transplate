@@ -1,5 +1,5 @@
 import { merge } from 'node-diff3';
-import type { GitBranch, GitStatus, PullMode } from '../shared/types';
+import type { GitBranch, GitRevision, GitStatus, PullMode } from '../shared/types';
 import * as github from './github';
 import { saveFiles, type CheckoutMeta, type FileRecord } from './store';
 import { equal, workingCopy, type WorkingCopy } from './vfs';
@@ -180,4 +180,30 @@ export async function switchBranch(root: string, name: string) {
     if (result.conflicts.length) throw new Error(`切り替え先にも同じ名前のファイルがあるため切り替えられません: ${result.conflicts.slice(0, 5).join(', ')}`);
     return result.output;
   } catch (error) { copy.meta = previous; throw error; }
+}
+
+/** Tags and the branch's recent commits on GitHub. */
+export async function revisions(root: string): Promise<GitRevision[]> {
+  const { owner, repo, branch } = workingCopy(root).meta;
+  const [tags, commits] = await Promise.all([github.tags(owner, repo), github.commits(owner, repo, branch)]);
+  return [
+    ...tags.map(tag => ({ kind: 'tag' as const, name: tag.name, sha: tag.commit.sha, subject: '' })),
+    ...commits.map(item => ({ kind: 'commit' as const, name: item.sha.slice(0, 7), sha: item.sha, subject: item.commit.message.split('\n')[0], date: Date.parse(item.commit.committer?.date ?? '') || undefined })),
+  ];
+}
+
+/** Each commit's file list is fetched once; a file this device already has in that version is not downloaded again. */
+const snapshots = new Map<string, Promise<Map<string, string>>>();
+export async function fileAt(root: string, sha: string, file: string): Promise<string> {
+  const copy = workingCopy(root), { owner, repo } = copy.meta, key = `${owner}/${repo}@${sha}`;
+  let snapshot = snapshots.get(key);
+  if (!snapshot) {
+    snapshot = github.commitTree(owner, repo, sha).then(tree => github.tree(owner, repo, tree)).then(entries => new Map(entries.map(entry => [entry.path, entry.sha])));
+    snapshots.set(key, snapshot);
+    snapshot.catch(() => snapshots.delete(key));
+  }
+  const blob = (await snapshot).get(file);
+  if (!blob) throw new Error(`${file} は ${sha.slice(0, 7)} にありません。`);
+  const local = [...copy.files.values()].find(record => record.baseSha === blob && record.base);
+  return new TextDecoder().decode(local?.base ?? await github.blob(owner, repo, blob));
 }

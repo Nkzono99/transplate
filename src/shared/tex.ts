@@ -90,7 +90,11 @@ export type TexToken =
   | { kind: 'text' | 'math' | 'sup' | 'sub' | 'sans'; value: string; display?: boolean; tags?: string[] }
   | { kind: 'ref'; value: string; target: 'equation' | 'cite'; key: string }
   | { kind: 'graphic'; value: string; options: string }
-  | { kind: 'table'; value: string; spec: string };
+  | { kind: 'table'; value: string; spec: string }
+  /** Track changes against an earlier revision (see revision-diff.ts). */
+  | { kind: 'diff'; change: 'add' | 'remove'; value: string; pieces: TexToken[] };
+/** Commands revision-diff.ts wraps added and removed text in, like latexdiff's \DIFadd and \DIFdel. */
+export const diffAddCommand = 'transplatediffadd', diffRemoveCommand = 'transplatediffdel';
 export const equationKey = (environment: string, body: string) => `${environment}:${body.replace(/\s+/g, '')}`;
 export const captionKey = (float: string, body: string) => `${float}:${body.replace(/\s+/g, '')}`;
 export function equationRows(environment: string, body: string) {
@@ -272,6 +276,9 @@ export function texTokens(input: string, context?: TexContext): TexToken[] {
     if (command) {
       const name = command[1]; let at = i + command[0].length;
       const argument = groupAt(raw, at);
+      if ((name === diffAddCommand || name === diffRemoveCommand) && argument) {
+        flush(); tokens.push({ kind: 'diff', change: name === diffAddCommand ? 'add' : 'remove', value: argument.value, pieces: texTokens(argument.value, context) }); i = argument.end; continue;
+      }
       if (name === 'begin' && argument && Object.hasOwn(mathEnvironments, argument.value)) {
         const endToken = `\\end{${argument.value}}`, end = raw.indexOf(endToken, argument.end);
         if (end >= 0) {

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 
 const sha = () => randomBytes(20).toString('hex');
 class FakeGitHub {
-  blobs = new Map(); trees = new Map(); commits = new Map(); refs = new Map();
+  blobs = new Map(); trees = new Map(); commits = new Map(); refs = new Map(); tags = new Map();
   get head() { return this.refs.get('main'); }
   set head(commit) { this.refs.set('main', commit); }
   constructor(files) {
@@ -53,6 +53,7 @@ files.set('manuscript/refs.bib', Buffer.from('@article{hockney1988, author={Hock
 files.set('manuscript/main.tex', Buffer.from(files.get('manuscript/main.tex').toString('utf8').replace('\\end{document}', '\\bibliography{refs}\n\\end{document}')));
 files.set('manuscript/sections/results.tex', Buffer.from(files.get('manuscript/sections/results.tex').toString('utf8').replace('\\begin{equation}', '\\begin{equation}\\label{eq:err}').replace('この結果は、', '式\\eqref{eq:err}と文献\\cite{hockney1988}より、この結果は、')));
 const fake = new FakeGitHub(files);
+fake.tags.set('v1', fake.head);
 let online = true;
 /** The fake answers on the app's origin under /__github; the app is pointed there through localStorage. */
 async function github(request, response) {
@@ -66,6 +67,12 @@ async function github(request, response) {
   if (url.pathname === '/user/repos') return reply([{ full_name: 'owner/paper', private: true }]);
   if (p === '') return reply({ default_branch: 'main' });
   if (p === '/branches') return reply([...fake.refs.keys()].map(name => ({ name })));
+  if (p === '/tags') return reply([...fake.tags].map(([name, commit]) => ({ name, commit: { sha: commit } })));
+  if (p === '/commits') {
+    const result = [];
+    for (let id = fake.refs.get(url.searchParams.get('sha')); id; id = fake.commits.get(id).parent) result.push({ sha: id, commit: { message: fake.commits.get(id).message, committer: { date: new Date().toISOString() } } });
+    return reply(result);
+  }
   let match;
   if ((match = /^\/git\/ref\/heads\/(.+)$/.exec(p))) return fake.refs.has(match[1]) ? reply({ object: { sha: fake.refs.get(match[1]) } }) : reply({ message: 'Not Found' }, 404);
   if ((match = /^\/git\/commits\/(\w+)$/.exec(p))) return reply({ tree: { sha: fake.commits.get(match[1]).tree } });
@@ -365,6 +372,19 @@ try {
   };
   await switchTo('trial');
   await page.locator('[data-paragraph]').filter({ hasText: '試しの書き出し' }).first().waitFor();
+  // Changes since a tag are marked in the text, which can still be selected as usual.
+  await page.getByRole('button', { name: '変更を比べる版' }).tap();
+  await page.getByRole('menuitemradio').filter({ hasText: 'v1' }).tap();
+  await page.locator('.revision-state').filter({ hasText: 'v1' }).waitFor();
+  assert.equal(await page.locator('.diff-add').filter({ hasText: '試しの書き出し' }).count(), 1);
+  assert.equal(await page.locator('.paragraph.diff-modified').count(), 1);
+  await page.screenshot({ path: 'artifacts/web-ipad-diff.png' });
+  const opening = page.locator('[data-paragraph]').filter({ hasText: '試しの書き出し' }).first().locator('[data-sentence="0"]');
+  await opening.tap();
+  await opening.and(page.locator('[data-selected="true"]')).waitFor();
+  await page.getByRole('button', { name: '変更を比べる版' }).tap();
+  await page.getByRole('menuitem', { name: '差分を表示しない' }).tap();
+  assert.equal(await page.locator('.diff-add').count(), 0);
   await switchTo('main');
   await page.waitForFunction(() => ![...document.querySelectorAll('[data-paragraph]')].some(node => node.textContent.includes('試しの書き出し')));
   // A new deploy is noticed when the home-screen app comes back to the front, and a reload takes it in.

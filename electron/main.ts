@@ -164,6 +164,8 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle('git:push', () => service.push(), true);
   handle('git:diff', files => service.diff(files));
   handle('git:branches', fetch => service.branches(fetch === true));
+  handle('git:revisions', () => service.revisions());
+  handle('git:baseline', sha => { if (typeof sha !== 'string' || !/^[0-9a-f]{40}$/.test(sha)) throw new Error('比較するコミットが正しくありません。'); return service.baseline(sha); });
   handle('git:switch', name => { if (typeof name !== 'string' || !name || name.length > 250) throw new Error('ブランチ名が不正です。'); return service.switchBranch(name); }, true);
   if (dev) await window.loadURL(dev); else await window.loadFile(path.join(here, '../dist/index.html'));
 });

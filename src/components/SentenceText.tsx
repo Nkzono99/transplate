@@ -6,6 +6,7 @@ import { useTypesetting } from './PreviewContext';
 import { texListBlocks } from '../shared/tex-list';
 import { TexList } from './TexList';
 import { captionLabel } from '../shared/float-labels';
+import { markSentence, removalsBySentence, type ParagraphChange } from '../shared/revision-diff';
 
 function StableSentence({ raw, label, translated, indices, index, language, code, selected, unread, flagged, changed, commented }: {
   raw: string; label?: string; translated?: string; indices: number[]; index: number; language: Language; code: boolean;
@@ -60,11 +61,14 @@ function StableSentence({ raw, label, translated, indices, index, language, code
   </span>;
 }
 
-export const SentenceText = memo(function SentenceText({ raw, matches, language, code = false, selectedIndices = [], readingMask, reviewMask, commentMask }: {
+/** `change`: words added and removed since the revision the preview compares with, marked in each sentence. */
+export const SentenceText = memo(function SentenceText({ raw, matches, language, code = false, selectedIndices = [], readingMask, reviewMask, commentMask, change }: {
   raw: string; matches: SentenceMatch[]; language: Language; code?: boolean; selectedIndices?: number[]; readingMask?: string; reviewMask?: string; commentMask?: string;
+  change?: Extract<ParagraphChange, { kind: 'modified' }>;
 }) {
   const blocks = useMemo(() => texListBlocks(raw), [raw]);
   const sentences = useMemo(() => splitSentences(raw, blocks), [raw, blocks]);
+  const removals = useMemo(() => change && removalsBySentence(sentences, change.removed), [change, sentences]);
   const { language: documentLanguage, documents } = useTypesetting();
   const byBlock = useMemo(() => {
     const grouped = new Map<number, typeof sentences>();
@@ -84,7 +88,9 @@ export const SentenceText = memo(function SentenceText({ raw, matches, language,
       const indices = flipped?.sourceIndices ?? [sentence.index];
       const end = sentences[indices.at(-1)!]?.end ?? sentence.end;
       const gap = code ? raw.slice(cursor, sentence.start) : '';
-      const source = code ? raw.slice(sentence.start, end) : flipped?.sourceRaw ?? sentence.renderRaw ?? sentence.raw;
+      // A caption's sentence is rendered from rewritten TeX, so only its paragraph shows that it changed.
+      const source = code ? raw.slice(sentence.start, end) : flipped?.sourceRaw ?? sentence.renderRaw
+        ?? (change ? markSentence(raw, sentence.start, sentence.end, change.added, removals?.get(sentence.index) ?? []) : sentence.raw);
       cursor = end;
       const marks = reviewMask ? indices.reduce((mask, index) => mask | Number(reviewMask[index] ?? 0), 0) : 0;
       return <Fragment key={sentence.index}>{gap}<StableSentence raw={source} label={!code && sentence.caption ? captionLabel(sentence.caption, documentLanguage, documents[documentLanguage]) : undefined} translated={flipped?.targetRaw} indices={indices} index={sentence.index} language={language} code={code} selected={indices.some(index => selectedIndices.includes(index))} unread={indices.some(index => readingMask?.[index] === '0')} flagged={!!(marks & 1)} changed={!!(marks & 2)} commented={!!commentMask && indices.some(index => commentMask[index] === '1')} />{code ? null : ' '}</Fragment>;

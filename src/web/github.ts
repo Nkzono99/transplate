@@ -60,6 +60,12 @@ export async function branches(owner: string, repo: string) {
   }
   return result.map(branch => branch.name);
 }
+export async function tags(owner: string, repo: string) {
+  return json<{ name: string; commit: { sha: string } }[]>(`${repoPath(owner, repo)}/tags?per_page=100`);
+}
+export async function commits(owner: string, repo: string, branch: string) {
+  return json<{ sha: string; commit: { message: string; committer?: { date?: string } } }[]>(`${repoPath(owner, repo)}/commits?sha=${encodeURIComponent(branch)}&per_page=60`);
+}
 export async function head(owner: string, repo: string, branch: string) {
   return (await json<{ object: { sha: string } }>(`${repoPath(owner, repo)}/git/ref/heads/${encodeURIComponent(branch)}`)).object.sha;
 }

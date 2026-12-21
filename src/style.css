@@ -496,3 +496,27 @@ html.touch-locked,html.touch-locked body{height:100%;overflow:hidden;overscroll-
 .ref-popover-apa{margin:0;font-family:Georgia,"Yu Mincho","Noto Serif JP",serif;font-size:12.5px;line-height:1.75;color:var(--theme-fg);overflow-wrap:anywhere}
 .ref-popover-apa em{font-style:italic}
 .ref-popover-link{color:var(--theme-accent-text);word-break:break-all}
+/* Track changes against a tag or commit: added words underlined in blue, removed ones struck through in red, as latexdiff does. */
+.revision-switcher{position:relative}
+.revision-switcher>.icon-button.active{color:var(--theme-accent-text);background:var(--theme-panel)}
+.revision-menu{position:absolute;top:36px;right:0;width:340px;max-width:80vw;max-height:65vh;overflow:auto;z-index:50;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--theme-paper);box-shadow:0 8px 30px #403f5322}
+.revision-menu>button{width:100%;justify-content:flex-start;text-align:left;padding:8px 10px;border-radius:5px;gap:10px}
+.revision-menu .revision-off{font-size:11px;color:var(--theme-accent-text);border-bottom:1px solid var(--line);border-radius:0;margin-bottom:4px}
+.revision-choice{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.revision-choice strong{font-family:Consolas,monospace;font-size:11px;font-weight:500;color:var(--theme-fg)}
+.revision-choice small{font-size:10px;color:var(--theme-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.is-touch .revision-menu{touch-action:pan-y}
+.is-touch .revision-menu>button{min-height:44px}
+.is-phone .revision-switcher{display:none}
+.revision-state{max-width:840px;margin:0 auto 14px;display:flex;align-items:center;gap:8px;font-size:10px;color:var(--theme-muted)}
+.revision-state>svg{color:var(--theme-blue);flex-shrink:0}
+.revision-state>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.revision-state strong{color:var(--theme-fg);font-family:Consolas,monospace;font-weight:500}
+.revision-state small{margin-left:10px;font-size:10px}
+.revision-state button{font-size:10px;padding:5px 7px;background:var(--theme-bg);border:1px solid var(--theme-border);border-radius:4px;gap:4px}
+.diff-add{color:var(--theme-blue);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--theme-blue) 60%,transparent);text-decoration-thickness:1.5px;text-underline-offset:3px}
+.diff-remove{color:var(--theme-error);text-decoration:line-through;-webkit-user-select:none;user-select:none}
+.paragraph.diff-modified{border-left-color:color-mix(in srgb,var(--theme-blue) 45%,transparent)}
+.paragraph.diff-added{border-left-color:var(--theme-blue)}
+.paragraph.diff-added .sentence-original{color:var(--theme-blue)}
+.paragraph.diff-removed{border-left-color:var(--theme-error)}

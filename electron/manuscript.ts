@@ -67,7 +67,8 @@ export function parseComments(content: string, file: string, language: Language)
   return commentBlocks(content.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/), file, language).map(block => block.comment);
 }
 
-export async function readManuscript(root: string, main: string, language: Language) {
+/** `read` reads the files from elsewhere, such as an earlier commit, by their path relative to `root`. */
+export async function readManuscript(root: string, main: string, language: Language, read?: (file: string) => Promise<string>) {
   const paragraphs: Paragraph[] = [];
   const comments: ReviewComment[] = [];
   const files = new Map<string, string>();
@@ -80,12 +81,12 @@ export async function readManuscript(root: string, main: string, language: Langu
   const seen = new Set<string>();
   let section = language === 'ja' ? '要旨' : 'Abstract';
   async function visit(relative: string, isMain = false) {
-    const absolute = await inside(root, relative);
-    const file = portable(path.relative(root, absolute));
+    const file = read ? portable(path.normalize(relative)) : portable(path.relative(root, await inside(root, relative)));
+    if (read && (file.startsWith('../') || path.isAbsolute(file))) throw new Error('プロジェクト外のファイルは開けません。');
     if (active.has(file)) throw new Error(`循環する \\input があります: ${file}`);
     if (seen.has(file)) return;
     active.add(file); seen.add(file);
-    const content = await readFile(absolute, 'utf8');
+    const content = read ? await read(file) : await readFile(path.join(root, file), 'utf8');
     if (isMain) numbering = new HeadingNumbering(content);
     files.set(file, content);
     comments.push(...parseComments(content, file, language));

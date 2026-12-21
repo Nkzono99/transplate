@@ -6,7 +6,7 @@ import { gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { run } from './process';
 import { parse } from 'smol-toml';
-import type { Alignment, CommentRequest, FigureRequest, FigureAsset, GitBranch, Language, Project, PullMode, PullResult, SelectionRequest, SelectionResult } from '../src/shared/types';
+import type { Alignment, RevisionBaseline, CommentRequest, FigureRequest, FigureAsset, GitBranch, Language, Project, PullMode, PullResult, SelectionRequest, SelectionResult } from '../src/shared/types';
 import { estimatedCounterpart } from '../src/shared/reading-sync';
 import { commentBlocks, hash, inside, isReviewLine, matchSelection, portable, readManuscript } from './manuscript';
 import * as repository from './git';
@@ -57,14 +57,18 @@ export class ProjectService {
     return parse(await readFile(await inside(this.root, 'paper.toml'), 'utf8'));
   }
 
-  async refresh(includeGit = true): Promise<Project> {
-    const config = await this.config();
+  private mains(config: any): Record<Language, string> {
     const primary = String(config.paper?.main ?? 'manuscript/main.tex');
     const review = config.transplate ?? config.transpalate ?? {};
-    const mains: Record<Language, string> = {
+    return {
       ja: String(review.ja_main ?? (config.paper?.lang === 'en' ? 'manuscript/ja/main.tex' : primary)),
       en: String(review.en_main ?? (config.paper?.lang === 'en' ? primary : 'manuscript/en/main.tex')),
     };
+  }
+
+  async refresh(includeGit = true): Promise<Project> {
+    const config = await this.config();
+    const mains = this.mains(config);
     const documents = {} as Project['documents'];
     const comments: Project['comments'] = [];
     for (const language of ['ja', 'en'] as const) {
@@ -414,6 +418,21 @@ export class ProjectService {
       if (back) await this.refresh().catch(() => undefined);
       throw new Error(`ブランチ ${name} の原稿を読み込めませんでした。${back ? `${previous} に戻しました。` : ''}\n${(error as Error).message}`);
     }
+  }
+  revisions() { return repository.revisions(this.root); }
+  /** The paragraphs of both manuscripts at `sha`, with paper.toml as it was then; a manuscript missing then has none. */
+  async baseline(sha: string): Promise<RevisionBaseline> {
+    if (!this.root) throw new Error('プロジェクトを開いてください。');
+    const root = this.root, read = (file: string) => repository.fileAt(root, sha, file);
+    const config = await read('paper.toml').then(parse, () => undefined) ?? await this.config();
+    const mains = this.mains(config);
+    const documents = { ja: [], en: [] } as RevisionBaseline['documents'];
+    for (const language of ['ja', 'en'] as const) {
+      const manuscript = await readManuscript(root, mains[language], language, read).catch(() => undefined);
+      documents[language] = manuscript?.paragraphs.map(paragraph => paragraph.raw) ?? [];
+    }
+    if (!documents.ja.length && !documents.en.length) throw new Error(`${sha.slice(0, 7)} には原稿が見つかりません。`);
+    return { sha, documents };
   }
   async diff(files: string[]) {
     const current = await repository.status(this.root);
