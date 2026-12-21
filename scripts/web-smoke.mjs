@@ -299,9 +299,9 @@ try {
   await page.getByRole('button', { name: '対訳とコメントの欄を閉じる' }).tap();
   await page.waitForFunction(() => !!document.querySelector('.workspace.review-closed'));
   // A pen double tap reads the sentence back and forth even when the resting palm touches the page between the taps.
-  const penPoint = async (index, type, pointerType, pointerId) => {
+  const penPoint = async (index, type, pointerType, pointerId, isPrimary = true) => {
     const r = await sentence(index).boundingBox();
-    await sentence(index).dispatchEvent(type, { pointerType, isPrimary: true, pointerId, clientX: r.x + 8, clientY: r.y + r.height / 2 });
+    await sentence(index).dispatchEvent(type, { pointerType, isPrimary, pointerId, clientX: r.x + 8, clientY: r.y + r.height / 2 });
   };
   for (const unread of [true, false]) {
     await penPoint(0, 'pointerdown', 'pen', 21); await penPoint(0, 'pointerup', 'pen', 21);
@@ -354,6 +354,12 @@ try {
   await page.evaluate(() => addEventListener('mouseup', () => { const end = performance.now() + 600; while (performance.now() < end); }, { capture: true, once: true }));
   await sentence(0).tap(); await sentence(0).tap();
   await page.waitForFunction(before => document.querySelector('[data-paragraph] [data-sentence="0"]')?.classList.contains('sentence-unread') === before, firstUnreadBefore);
+  // Pinch-zoomed, Safari keeps the first tap's pointer until its click commits and may send the second tap as not primary.
+  await page.waitForTimeout(500);
+  for (const [pointerId, isPrimary] of [[31, true], [32, false]]) {
+    await penPoint(0, 'pointerdown', 'touch', pointerId, isPrimary); await penPoint(0, 'pointerup', 'touch', pointerId, isPrimary);
+  }
+  await page.waitForFunction(before => document.querySelector('[data-paragraph] [data-sentence="0"]')?.classList.contains('sentence-unread') !== before, firstUnreadBefore);
   const abstract = fake.read('manuscript/sections/abstract.tex');
   assert.ok(abstract.includes('%> 目的を先に述べてください。') && abstract.includes('%> 圏外で書いたコメント。'), abstract);
   assert.ok(fake.read('manuscript/sections/introduction.tex').includes('% coauthor note'));

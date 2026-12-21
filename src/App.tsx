@@ -646,12 +646,16 @@ export function App() {
   // (as the toolbar's buttons do). Pointer events are used because Safari may keep the second tap's click to itself.
   // While a pen is in use, touches are the resting palm: they must not take over the pen's press or break its double tap.
   function onTouchDown(event: React.PointerEvent<HTMLElement>) {
-    if (event.pointerType === 'mouse' || !event.isPrimary) return;
-    const pen = event.pointerType === 'pen', now = performance.now();
+    if (event.pointerType === 'mouse') return;
+    const pen = event.pointerType === 'pen', now = performance.now(), held = press.current;
+    // A press whose long press fired may never see its pointerup: flipping can take the touched text off the page,
+    // and Safari may then send the lift there. Such a press is no longer held down.
+    const holding = !!held && held.id !== event.pointerId && !held.fired && now - held.down < 5000;
     if (pen) penUsed.current = now;
-    // A pen press whose long press fired may never see its pointerup: flipping can take the touched text off the page,
-    // and Safari may then send the lift there. Such a press must not keep every later finger out.
-    else if ((press.current?.pen && !press.current.fired && now - press.current.down < 5000) || now - penUsed.current < 1500) return;
+    else if ((holding && held.pen) || now - penUsed.current < 1500) return;
+    // A second finger (a pinch) is told apart by a press still held, not by isPrimary: while the page is pinch-zoomed,
+    // Safari keeps the first tap's pointer until its click commits and may send the second tap of a double tap as not primary.
+    else if (holding) { clearTimeout(held.timer); press.current = undefined; lastTap.current = undefined; return; }
     if ((event.target as Element).closest('.tex-ref')) return;
     tapHandled.current = -Infinity;
     if (press.current) clearTimeout(press.current.timer);
