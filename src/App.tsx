@@ -71,7 +71,7 @@ export function App() {
   const [project, setProject] = useState<Project | null>(null);
   const [assetVersion, setAssetVersion] = useState(0);
   const [language, setLanguage] = useState<Language>('ja');
-  const [mode, setMode] = useState<'pdf' | 'reader' | 'tex'>('pdf');
+  const [mode, setMode] = useState<'pdf' | 'reader' | 'tex'>(web ? 'reader' : 'pdf');
   const [selection, setSelection] = useState<SelectionResult | null>(null);
   const [flips, setFlips] = useState<SentenceFlips>({});
   const [flipReset, setFlipReset] = useState(0);
@@ -244,7 +244,7 @@ export function App() {
     setAssetVersion(value => value + 1);
     setReadingMenu(null);
     const view = views.current.get(next.root);
-    setProject(next); setLanguage(view?.language ?? 'ja'); setMode(view?.mode ?? (readingMode ? 'reader' : 'pdf'));
+    setProject(next); setLanguage(view?.language ?? 'ja'); setMode(view?.mode === 'pdf' && web ? 'reader' : view?.mode ?? (readingMode || web ? 'reader' : 'pdf'));
     drafts.current = { ...(view?.drafts ?? {}) }; setZoom(view?.zoom ?? 1.05); setFlips({}); setFlipReset(value => value + 1);
     const source = view?.selection && next.documents[view.language].paragraphs.find(p => p.id === view.selection!.source.id && p.hash === view.selection!.source.hash);
     const target = view?.selection?.target && next.documents[view.language === 'ja' ? 'en' : 'ja'].paragraphs.find(p => p.id === view.selection!.target!.id && p.hash === view.selection!.target!.hash);
@@ -323,7 +323,8 @@ export function App() {
     window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
   }, [busy, perform, modal, showUpdates, interaction.focus, interaction.sync, selection, focusComment, focusDocument]);
-  useEffect(() => { if (phone && mode !== 'reader') setMode('reader'); }, [phone, mode]);
+  // The iPad and browser version has no PDF view; phones show only the reading view.
+  useEffect(() => { if ((phone && mode !== 'reader') || (web && mode === 'pdf')) setMode('reader'); }, [phone, mode]);
   // Lock the root viewport on touch screens and keep the top header anchored to the visual viewport when zoomed or panned.
   useEffect(() => {
     if (!touch) return;
@@ -1184,7 +1185,7 @@ export function App() {
           ))}
         </div>
         <div className="view-toggle" role="group" aria-label="原稿の表示形式">
-          <button className={mode === 'pdf' ? 'active' : ''} aria-pressed={mode === 'pdf'} onClick={() => setMode('pdf')} title="TeX PDF"><FileText size={14} />PDF</button>
+          {!web && <button className={mode === 'pdf' ? 'active' : ''} aria-pressed={mode === 'pdf'} onClick={() => setMode('pdf')} title="TeX PDF"><FileText size={14} />PDF</button>}
           <button className={mode === 'reader' ? 'active' : ''} aria-pressed={mode === 'reader'} onClick={() => setMode('reader')}><BookOpen size={14} />本文</button>
           <button className={mode === 'tex' ? 'active' : ''} aria-pressed={mode === 'tex'} onClick={() => setMode('tex')} title="TeX ソース"><Code2 size={15} /></button>
         </div>
@@ -1319,7 +1320,6 @@ export function App() {
           <div className="document-scroll" ref={documentArea} tabIndex={0} role="region" aria-label="原稿の選択操作" onKeyDown={onDocumentKeyDown} onScroll={() => setCommentAction(null)}>
             {!paragraphs.length ? <div className="empty-document"><Languages size={36} /><h3>{names[language]}の原稿がありません</h3><p>{doc?.main}</p><p>原稿を追加するか、paper.toml の<br /><code>[transplate] {language}_main</code> を指定してください。</p></div> : mode === 'pdf' && pdf ? <><div className="pdf-state">{doc?.stale ? '原稿は PDF の作成後に更新されています。再ビルドで反映できます。' : 'TeX PDF · テキストを選択できます'}{!web && <button disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を更新しました'); })}>再ビルド</button>}</div><Suspense fallback={<div className="loading">PDF を準備しています…</div>}><PdfViewer data={pdf} language={language} scale={zoom} resetKey={flipReset} mouseMode={interaction.mouse} commentQuotes={shows('comments') ? commentHighlights?.pdfQuotes : undefined} keyboardCommand={pdfCommand?.data === pdf ? pdfCommand : undefined} onComment={offerComment} onSelect={choose} onError={setError} /></Suspense></> : <>
               {revisionDiff && compare && shows('revision') && <div className="revision-state" role="status"><GitCompare size={13} /><span><strong>{compare.revision.name}</strong> からの変更{compare.revision.kind === 'tag' ? '' : `（${compare.revision.subject}）`}<small>{revisionDiff.counts.modified + revisionDiff.counts.added + revisionDiff.counts.removed ? `変更 ${revisionDiff.counts.modified} · 追加 ${revisionDiff.counts.added} · 削除 ${revisionDiff.counts.removed} 段落` : '本文の変更はありません'}</small></span><button onClick={() => setCompare(undefined)}><X size={12} />差分を閉じる</button></div>}
-              {mode === 'pdf' && web && <div className="build-banner"><FileText size={19} /><div><strong>PDF がありません</strong><span>現在は本文プレビューです。PC でビルドした PDF をリポジトリに含めると、ここで表示できます。</span></div></div>}
               {mode === 'pdf' && !web && <div className="build-banner"><FileText size={19} /><div><strong>まだ PDF がありません</strong><span>現在は本文プレビューです。TeX をビルドすると組版された PDF を表示します。</span></div><button className="button-outline" disabled={!!busy} onClick={() => void perform('TeX をビルド', () => api!.build(language), r => { setProject(r.project); setAssetVersion(value => value + 1); setLog(r.output); setNotice('PDF を作成しました'); })}>TeX をビルド</button></div>}
               <article className={`paper ${mode === 'tex' ? 'source-paper' : 'manuscript-prose'}`} lang={language} style={{ '--reader-scale': zoom } as React.CSSProperties}
                 onMouseDown={e => { shifted.current = e.shiftKey; if (e.shiftKey) window.getSelection()?.removeAllRanges(); }} onMouseUp={onReaderSelect} onPointerDown={touch ? onTouchDown : undefined} onPointerMove={touch ? onTouchMove : undefined} onPointerUp={touch ? onTouchUp : undefined} onPointerCancel={touch ? onTouchUp : undefined} onContextMenu={event => { if (touch && longPressFlip && mode !== 'tex') { event.preventDefault(); event.stopPropagation(); return; } if (interaction.mouse !== 'shift-flip' && onReaderSelect(event, true)) { event.preventDefault(); event.stopPropagation(); } }}>

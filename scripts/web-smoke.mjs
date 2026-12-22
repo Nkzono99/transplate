@@ -125,6 +125,8 @@ try {
   assert.equal(await page.getByLabel('リポジトリ一覧', { exact: true }).inputValue(), 'owner/paper');
   await page.getByRole('button', { name: 'ダウンロードして開く' }).tap();
   await page.locator('[data-paragraph]').first().waitFor();
+  // The iPad and browser version reads the manuscript as text: it offers no PDF view.
+  assert.equal(await page.locator('.view-toggle').getByRole('button', { name: 'PDF' }).count(), 0);
   await page.getByRole('button', { name: '本文', exact: true }).tap();
   // Figures are drawn from the repository on the device.
   await page.locator('.embedded-figure').first().scrollIntoViewIfNeeded();
