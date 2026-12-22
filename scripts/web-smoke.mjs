@@ -165,6 +165,8 @@ try {
   // Safari would start selecting text on the same long press, or jump the selection onto the bottom toolbar.
   assert.equal(await sentence(0).evaluate(node => getComputedStyle(node).webkitUserSelect), 'none');
   assert.equal(await toolbar.getByRole('button', { name: '反転' }).evaluate(node => getComputedStyle(node).webkitUserSelect), 'none');
+  // Pinch zoom is off: zoomed in, Safari holds every tap for its own double tap and the manuscript's double tap stops working.
+  assert.deepEqual(await page.evaluate(() => ['.document-scroll', '.review-context', '[data-sentence]'].map(selector => getComputedStyle(document.querySelector(selector)).touchAction)), Array(3).fill('pan-x pan-y'));
   // WebKit lacks overflow-clip-margin, so paragraph groups must not clip the right edge of prose.
   assert.equal(await page.locator('.paragraph-group').first().evaluate(node => CSS.supports('overflow-clip-margin', '48px') || getComputedStyle(node).contentVisibility !== 'auto'), true);
   // Root viewport is locked on touch screens so scrolling never pulls the top header out of place.

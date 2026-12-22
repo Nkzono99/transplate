@@ -359,7 +359,7 @@
    Keep UI chrome (especially the bottom toolbar) unselectable so a long press in the manuscript
    never lets Safari jump its selection onto buttons and trap the reader. */
 html.touch-locked,html.touch-locked body{height:100%;overflow:hidden;overscroll-behavior:none}
-.is-touch{position:fixed;inset:0;height:auto;touch-action:manipulation;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.is-touch{position:fixed;inset:0;height:auto;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .is-touch .find-bar input{font-size:16px;width:220px}
 .is-touch .app-header{position:relative;z-index:35;transform-origin:0 0;will-change:transform;touch-action:none}
 .is-touch .header-project{gap:6px}
@@ -369,8 +369,9 @@ html.touch-locked,html.touch-locked body{height:100%;overflow:hidden;overscroll-
 .is-touch .touch-toolbar{touch-action:pan-x}
 .is-touch .document-scroll,.is-touch .sidebar,.is-touch .outline,.is-touch .review-context,.is-touch .comments-content{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 .is-touch .document-scroll{position:relative;padding-bottom:96px}
-/* touch-action stops at a scroll container, so the manuscript needs its own to keep Safari from taking double taps as zoom. */
-.is-touch .document-scroll,.is-touch .paper,.is-touch .pdf-stack,.is-touch .display-math,.is-touch .tex-table-scroll{touch-action:manipulation}
+/* No pinch zoom: zoomed in, Safari holds every tap for its own double tap and the manuscript's double tap stops working.
+   touch-action stops at a scroll container, so every element carries it; the header's zoom buttons enlarge the text instead. */
+.is-touch,.is-touch *{touch-action:pan-x pan-y}
 .is-touch .paper{-webkit-touch-callout:none;box-shadow:none;border:1px solid var(--theme-border)}
 /* Isolate paragraph layout/style on touch screens without paint clipping, keeping WebKit scrolling responsive. */
 .is-touch .paragraph-group{contain:layout style}
